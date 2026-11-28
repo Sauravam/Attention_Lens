@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "772156336392",
+    "project_id": "attention-lens",
+    "storage_bucket": "attention-lens.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:772156336392:android:883c61e289f77a719764bd",
+        "android_client_info": {
+          "package_name": "com.attentionlens.attention_lens"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "772156336392-ogj78vsbvo2i15vr46iajprntbqped14.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBXnF2vdnLz8SEttV9LdMmfyonI-UO5E1Q"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "772156336392-ogj78vsbvo2i15vr46iajprntbqped14.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

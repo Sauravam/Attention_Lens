@@ -1,0 +1,20 @@
+## TFLite Model Placeholder
+
+This file will be replaced with the actual `mobilebert_seq_cls.tflite` binary
+downloaded from TensorFlow Hub (https://tfhub.dev).
+
+The model classifies an app's label (e.g. "Instagram") into one of 5 categories:
+  Index 0 → Deep Work
+  Index 1 → Social
+  Index 2 → Learning
+  Index 3 → Entertainment
+  Index 4 → Utility
+
+Download steps (run once during development):
+  1. Visit https://tfhub.dev/google/lite-model/mobilebert/1/classification
+  2. Download the .tflite file
+  3. Replace this file with the downloaded binary
+  4. Ensure it is named exactly: categorizer.tflite
+
+The AutoCategorizationService will fall back to package-name heuristics
+if the model file cannot be loaded (e.g. during development without the binary).

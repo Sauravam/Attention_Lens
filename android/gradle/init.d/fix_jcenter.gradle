@@ -1,0 +1,17 @@
+// Gradle init script — replaces jcenter() with mavenCentral() in all subprojects.
+// Required because disable_battery_optimization v1.1.2 declares jcenter() in its
+// build.gradle, and jcenter() was removed from Gradle 8+.
+allprojects {
+    buildscript {
+        repositories {
+            google()
+            mavenCentral()
+        }
+    }
+    repositories {
+        google()
+        mavenCentral()
+        // Keep as fallback for any transitive artifacts not yet mirrored
+        maven { url 'https://jcenter.bintray.com' }
+    }
+}

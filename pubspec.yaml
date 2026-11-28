@@ -1,0 +1,113 @@
+name: attention_lens
+description: "Attention Lens — A digital wellbeing app that treats your daily attention like a budget."
+publish_to: 'none'
+version: 1.0.42+1
+
+environment:
+  sdk: ^3.12.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # State Management
+  flutter_riverpod: ^2.6.1
+  riverpod_annotation: ^2.6.1
+
+  # Navigation
+  go_router: ^15.1.2
+
+  # Firebase
+  firebase_core: ^3.12.1
+  firebase_auth: ^5.5.1
+  cloud_firestore: ^5.6.5
+  google_sign_in: ^6.2.2
+
+  # Charts
+  fl_chart: ^0.70.2
+
+  # Data models
+  freezed_annotation: ^2.4.4
+  json_annotation: ^4.9.0
+
+  # Typography
+  google_fonts: ^6.2.1
+
+  # Permissions
+  permission_handler: ^11.3.1
+
+  # Local storage
+  shared_preferences: ^2.3.4
+
+  # UUID generation
+  uuid: ^4.5.1
+
+  # Date formatting
+  intl: ^0.19.0
+
+  # Local notifications (nudges)
+  flutter_local_notifications: ^18.0.1
+
+  # ── On-Device AI Layer ──────────────────────────────────────────
+
+  # Run TFLite models (app categorization)
+  tflite_flutter: ^0.11.0
+
+  # Local SQLite database (30-day usage history + corrections)
+  sqflite: ^2.3.3
+  path: ^1.9.0
+
+  # Background usage sync every 15 minutes
+  workmanager: ^0.6.0
+
+  # Prevent OEM (Samsung/Xiaomi) from killing the background tracker
+  disable_battery_optimization: ^1.1.2
+
+  # Draw hard-nudge overlay ON TOP of distracting apps
+  system_alert_window: ^2.0.11
+
+  cupertino_icons: ^1.0.8
+  path_provider: ^2.1.6
+  flutter_svg: ^2.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+
+
+flutter_launcher_icons:
+  android: "ic_launcher"
+  ios: false
+  # Fallback for pre-API 26 (no adaptive icon support) — light version
+  image_path: "assets/images/launcher_fg_light.png"
+  min_sdk_android: 21
+  # ── Android Adaptive Icon (API 26+) ──────────────────────────────
+  # Day / Light mode:
+  #   background = white (#FFFFFF) set via values/colors.xml
+  #   foreground = logo_light with 66% safe-zone padding
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: "assets/images/launcher_fg_light.png"
+  # Night / Dark mode handled by:
+  #   mipmap-night-anydpi-v26/ic_launcher.xml → @color/ic_launcher_background (#121212)
+  #   drawable-night-*/ic_launcher_foreground.png → logo_dark foreground
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    # TFLite model for app auto-categorization (~1.5 MB)
+    - assets/models/categorizer.tflite
+    # Word vocabulary for tokenising app names
+    - assets/models/vocab.txt
+    # App logos (light + dark theme variants)
+    - assets/images/logo_light.png
+    - assets/images/logo_dark.png
+    # SVG eye emblem — user-supplied VTracer vector (dark + light theme variants)
+    - assets/icons/logo_eye_dark.svg
+    - assets/icons/logo_eye_light.svg
+    - assets/icons/Icon.svg
+    # Launcher SVG (source for adaptive icon)
+    - assets/images/launcher.svg

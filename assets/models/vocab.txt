@@ -1,0 +1,18 @@
+## Vocabulary file placeholder
+
+Each line is one word token used to convert app labels into integer IDs
+before passing to the TFLite embedding layer.
+
+Replace this file with the vocab.txt bundled alongside the downloaded
+mobilebert_seq_cls.tflite model from TensorFlow Hub.
+
+Format (one token per line, line number = token ID):
+[PAD]
+[UNK]
+[CLS]
+[SEP]
+instagram
+social
+youtube
+entertainment
+...

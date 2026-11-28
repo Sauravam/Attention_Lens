@@ -1,0 +1,94 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ──────────────────────────────────────────────────────
+    // Helper functions
+    // ──────────────────────────────────────────────────────
+
+    // True when the request comes from a signed-in user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // True when the signed-in uid matches the target uid path segment
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // True when the document being written contains a userId field that
+    // matches the signed-in user (prevents cross-user writes via userId spoofing)
+    function isValidOwnerField(uid) {
+      return !('userId' in request.resource.data) ||
+             request.resource.data.userId == uid;
+    }
+
+    // ──────────────────────────────────────────────────────
+    // /users/{uid}
+    //   - Document ID IS the uid, so ownership check is on the path.
+    // ──────────────────────────────────────────────────────
+    match /users/{uid} {
+      allow read, write: if isOwner(uid);
+
+      // ── /users/{uid}/budgets/{dateKey}  (YYYY-MM-DD) ──
+      match /budgets/{dateKey} {
+        allow read:   if isOwner(uid);
+        allow create: if isOwner(uid) && isValidOwnerField(uid);
+        allow update: if isOwner(uid) && isValidOwnerField(uid);
+        allow delete: if isOwner(uid);
+      }
+
+      // ── /users/{uid}/categories/{categoryId} ──
+      match /categories/{categoryId} {
+        allow read:   if isOwner(uid);
+        allow create: if isOwner(uid) && isValidOwnerField(uid);
+        allow update: if isOwner(uid) && isValidOwnerField(uid);
+        allow delete: if isOwner(uid);
+      }
+
+      // ── /users/{uid}/usageLogs/{logId} ──
+      match /usageLogs/{logId} {
+        allow read:   if isOwner(uid);
+        // Only write if the document's userId matches the authenticated user.
+        // This prevents any data being attributed to the wrong account even
+        // if a client bug sends the wrong uid.
+        allow create: if isOwner(uid) && isValidOwnerField(uid);
+        allow update: if isOwner(uid) && isValidOwnerField(uid);
+        // Logs are append-only — deletes are denied to preserve audit history
+        allow delete: if false;
+      }
+
+      // ── /users/{uid}/nudgeEvents/{eventId} ──
+      match /nudgeEvents/{eventId} {
+        allow read:   if isOwner(uid);
+        allow create: if isOwner(uid) && isValidOwnerField(uid);
+        // Only allow updating the 'userAction' field (dismissed / pivoted)
+        allow update: if isOwner(uid)
+                      && isValidOwnerField(uid)
+                      && request.resource.data.diff(resource.data).affectedKeys()
+                           .hasOnly(['userAction', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // ── /users/{uid}/riskPredictions/{predictionId} ──
+      match /riskPredictions/{predictionId} {
+        allow read:   if isOwner(uid);
+        // Risk predictions are written by the client after on-device inference.
+        // A future Cloud Function could write these — same rules apply.
+        allow create: if isOwner(uid) && isValidOwnerField(uid);
+        // Predictions are immutable once created — only deletion allowed for
+        // cleanup; updates are denied.
+        allow update: if false;
+        allow delete: if isOwner(uid);
+      }
+    }
+
+    // ──────────────────────────────────────────────────────
+    // Deny everything else by default (no implicit access)
+    // ──────────────────────────────────────────────────────
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
