@@ -19,6 +19,9 @@ class RiskPrediction {
   /// Short actionable tip shown below the reasoning card.
   final String? suggestion;
 
+  /// Identifier of the [SuggestionTemplate] selected by [SuggestionEngine].
+  final String? suggestionId;
+
   /// Projected end-of-day minutes for this category.
   final int? projectedMinutes;
 
@@ -34,6 +37,7 @@ class RiskPrediction {
     required this.drivingFactor,
     required this.generatedAt,
     this.suggestion,
+    this.suggestionId,
     this.projectedMinutes,
     this.baselineMinutes,
   });
@@ -47,6 +51,7 @@ class RiskPrediction {
         drivingFactor: json['drivingFactor'] as String,
         generatedAt: DateTime.parse(json['generatedAt'] as String),
         suggestion: json['suggestion'] as String?,
+        suggestionId: json['suggestionId'] as String?,
         projectedMinutes: json['projectedMinutes'] as int?,
         baselineMinutes: json['baselineMinutes'] as int?,
       );
@@ -60,6 +65,7 @@ class RiskPrediction {
         'drivingFactor': drivingFactor,
         'generatedAt': generatedAt.toIso8601String(),
         if (suggestion != null) 'suggestion': suggestion,
+        if (suggestionId != null) 'suggestionId': suggestionId,
         if (projectedMinutes != null) 'projectedMinutes': projectedMinutes,
         if (baselineMinutes != null) 'baselineMinutes': baselineMinutes,
       };

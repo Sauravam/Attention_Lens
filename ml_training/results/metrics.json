@@ -1,0 +1,127 @@
+{
+  "val_tflite": {
+    "rows": 1863,
+    "accuracy": 0.6006,
+    "macro_f1": 0.5543
+  },
+  "test_heldout_tflite_only": {
+    "rows": 200,
+    "accuracy": 0.475,
+    "macro_f1": 0.488,
+    "ece_10_bins": 0.1397,
+    "per_class": {
+      "deep_work": {
+        "precision": 0.6333,
+        "recall": 0.475,
+        "f1": 0.5429,
+        "support": 40
+      },
+      "social": {
+        "precision": 0.625,
+        "recall": 0.375,
+        "f1": 0.4688,
+        "support": 40
+      },
+      "learning": {
+        "precision": 0.75,
+        "recall": 0.45,
+        "f1": 0.5625,
+        "support": 40
+      },
+      "entertainment": {
+        "precision": 0.5,
+        "recall": 0.425,
+        "f1": 0.4595,
+        "support": 40
+      },
+      "utility": {
+        "precision": 0.2955,
+        "recall": 0.65,
+        "f1": 0.4062,
+        "support": 40
+      }
+    },
+    "confusion_matrix": [
+      [
+        19,
+        2,
+        3,
+        2,
+        14
+      ],
+      [
+        3,
+        15,
+        0,
+        5,
+        17
+      ],
+      [
+        4,
+        0,
+        18,
+        5,
+        13
+      ],
+      [
+        2,
+        2,
+        1,
+        17,
+        18
+      ],
+      [
+        2,
+        5,
+        2,
+        5,
+        26
+      ]
+    ]
+  },
+  "test_heldout_heuristic_only_baseline": {
+    "accuracy": 0.31,
+    "macro_f1": 0.2692,
+    "source_counts": {
+      "default_utility": 153,
+      "keyword": 44,
+      "heuristic": 3
+    }
+  },
+  "test_heldout_hybrid_chain_threshold_0_60": {
+    "accuracy": 0.42,
+    "macro_f1": 0.4366,
+    "source_counts": {
+      "default_utility": 110,
+      "tflite": 73,
+      "keyword": 17
+    }
+  },
+  "confidence_calibration_heldout": {
+    "0.40": {
+      "coverage": 0.71,
+      "count": 142,
+      "selective_accuracy": 0.5634
+    },
+    "0.50": {
+      "coverage": 0.52,
+      "count": 104,
+      "selective_accuracy": 0.6154
+    },
+    "0.60": {
+      "coverage": 0.365,
+      "count": 73,
+      "selective_accuracy": 0.7397
+    },
+    "0.70": {
+      "coverage": 0.285,
+      "count": 57,
+      "selective_accuracy": 0.7368
+    },
+    "0.80": {
+      "coverage": 0.21,
+      "count": 42,
+      "selective_accuracy": 0.7857
+    }
+  }
+}

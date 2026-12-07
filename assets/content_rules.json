@@ -1,0 +1,126 @@
+{
+  "version": 2,
+  "rules": [
+    {
+      "id": "youtube_app",
+      "packageIds": [
+        "com.google.android.youtube",
+        "app.revanced.android.youtube",
+        "com.vanced.android.youtube"
+      ],
+      "source": "youtube_app",
+      "defaultCategory": "entertainment",
+      "inspectVideoContent": true,
+      "shortsDurationMaxSeconds": 75,
+      "longFormBoostMinSeconds": 1800,
+      "longFormBoostWeight": 1.6,
+      "titleViewIdHints": [
+        "video_title",
+        "title",
+        "player_video_title_view"
+      ],
+      "channelViewIdHints": [
+        "channel_name",
+        "owner_name",
+        "author",
+        "owner_text"
+      ],
+      "shortsViewIdHints": [
+        "reel_player",
+        "reel_recycler",
+        "shorts_player",
+        "reel_watch",
+        "reel_time_bar"
+      ]
+    },
+    {
+      "id": "youtube_music",
+      "packageIds": [
+        "com.google.android.apps.youtube.music"
+      ],
+      "source": "youtube_music",
+      "defaultCategory": "entertainment",
+      "focusMusicEligible": true
+    },
+    {
+      "id": "podcast_audio_apps",
+      "packageIds": [
+        "com.spotify.music",
+        "com.google.android.apps.podcasts",
+        "com.bambuna.podcastaddict",
+        "au.com.shiftyjelly.pocketcasts",
+        "com.audible.application",
+        "com.apple.android.music",
+        "com.jio.media.jiobeats",
+        "com.gaana"
+      ],
+      "source": "podcast",
+      "defaultCategory": "entertainment",
+      "focusMusicEligible": true
+    },
+    {
+      "id": "reddit_app",
+      "packageIds": [
+        "com.reddit.frontpage",
+        "com.rubenmayayo.reddit"
+      ],
+      "source": "reddit",
+      "defaultCategory": "social",
+      "inspectTextContext": true
+    },
+    {
+      "id": "browsers",
+      "packageIds": [
+        "com.android.chrome",
+        "com.chrome.beta",
+        "com.chrome.dev",
+        "org.mozilla.firefox",
+        "org.mozilla.firefox_beta",
+        "org.mozilla.fenix",
+        "com.brave.browser",
+        "com.microsoft.emmx",
+        "com.sec.android.app.sbrowser",
+        "com.opera.browser",
+        "com.opera.mini.native",
+        "com.opera.gx",
+        "com.duckduckgo.mobile.android",
+        "com.vivaldi.browser",
+        "com.kiwibrowser.browser",
+        "com.mi.globalbrowser",
+        "com.android.browser"
+      ],
+      "source": "browser",
+      "defaultCategory": "utility",
+      "inspectUrlAndTitle": true,
+      "focusMusicEligible": true,
+      "searchQueryDomains": [
+        "google.com",
+        "google.co.in",
+        "bing.com",
+        "duckduckgo.com",
+        "search.brave.com",
+        "ecosia.org",
+        "startpage.com",
+        "youtube.com"
+      ],
+      "privateWindowTokens": [
+        "incognito",
+        "private browsing",
+        "private tab",
+        "inprivate",
+        "secret mode",
+        "tor tab"
+      ]
+    },
+    {
+      "id": "study_readers",
+      "packageIds": [
+        "com.amazon.kindle",
+        "com.google.android.apps.books",
+        "com.adobe.reader"
+      ],
+      "source": "reader",
+      "defaultCategory": "learning"
+    }
+  ]
+}

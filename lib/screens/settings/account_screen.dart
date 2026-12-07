@@ -1,12 +1,16 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:go_router/go_router.dart';
+import '../../theme/app_typography.dart';
 import '../../providers/auth_provider.dart';
-import '../../services/local_db_service.dart';
+import '../../providers/notification_prefs_provider.dart';
+import '../../providers/permission_provider.dart';
+import '../../router/app_router.dart';
+import '../../services/protection_policy.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/neubrutalist_decorations.dart';
+import '../../widgets/export_import_dialogs.dart';
+import '../../widgets/profile_avatar_button.dart';
 import '../../widgets/sub_page_header.dart';
 import '../../widgets/neubrutalist_button.dart';
 
@@ -69,25 +73,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   Future<void> _exportData() async {
     setState(() => _exporting = true);
     try {
-      final db = ref.read(localDbServiceProvider);
-      final jsonStr = await db.exportDatabase();
-
-      // Write to the app's Documents directory so the user can find it
-      // in Files / My Files on Samsung devices.
-      final dir = await getApplicationDocumentsDirectory();
-      final timestamp =
-          DateTime.now().toIso8601String().replaceAll(':', '-').substring(0, 19);
-      final file = File('${dir.path}/attention_lens_backup_$timestamp.json');
-      await file.writeAsString(jsonStr, flush: true);
-
-      if (mounted) {
-        _showSnack(
-          'Exported to ${file.path.split('/').last}',
-          AppColors.success,
-        );
-      }
-    } catch (e) {
-      if (mounted) _showSnack('Export failed: $e', AppColors.error);
+      await ExportImportFlow.runExport(context, ref);
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
@@ -96,83 +82,10 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   Future<void> _importData() async {
     setState(() => _importing = true);
     try {
-      // Prompt user to paste a path or pick a file
-      final result = await _showImportDialog();
-      if (result == null || result.isEmpty) {
-        setState(() => _importing = false);
-        return;
-      }
-
-      final file = File(result.trim());
-      if (!await file.exists()) {
-        _showSnack('File not found at that path.', AppColors.error);
-        setState(() => _importing = false);
-        return;
-      }
-
-      final jsonStr = await file.readAsString();
-      final db = ref.read(localDbServiceProvider);
-      final importResult = await db.importDatabase(jsonStr);
-
-      if (mounted) {
-        _showSnack(
-          importResult.message,
-          importResult.success ? AppColors.success : AppColors.error,
-        );
-      }
-    } catch (e) {
-      if (mounted) _showSnack('Import failed: $e', AppColors.error);
+      await ExportImportFlow.runImport(context, ref);
     } finally {
       if (mounted) setState(() => _importing = false);
     }
-  }
-
-  Future<String?> _showImportDialog() async {
-    final controller = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Import Backup',
-            style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.w700)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Paste the full path to your backup JSON file:',
-              style: GoogleFonts.spaceGrotesk(fontSize: 13),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              style: GoogleFonts.spaceGrotesk(fontSize: 13),
-              decoration: InputDecoration(
-                hintText: '/storage/emulated/0/Download/backup.json',
-                hintStyle: GoogleFonts.spaceGrotesk(
-                    fontSize: 12, color: Colors.grey),
-                border: const OutlineInputBorder(),
-                contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 12, vertical: 10),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('Cancel', style: GoogleFonts.spaceGrotesk()),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, controller.text),
-            child: Text('Import',
-                style: GoogleFonts.spaceGrotesk(
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary)),
-          ),
-        ],
-      ),
-    );
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────────
@@ -180,7 +93,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   void _showSnack(String msg, Color color) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(msg, style: GoogleFonts.spaceGrotesk()),
+        content: Text(msg, style: AppTypography.spaceGrotesk()),
         backgroundColor: color,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -213,27 +126,11 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                     Center(
                       child: Stack(
                         children: [
-                          Container(
-                            width: 90,
-                            height: 90,
-                            decoration: BoxDecoration(
-                              color:
-                                  AppColors.primary.withValues(alpha: 0.2),
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: isLight
-                                    ? AppColors.lightBorder
-                                    : AppColors.darkBorder,
-                                width: 3,
-                              ),
-                            ),
-                            child: Icon(
-                              Icons.person_outline,
-                              size: 44,
-                              color: isLight
-                                  ? AppColors.lightOnBackground
-                                  : AppColors.darkOnBackground,
-                            ),
+                          ProfileAvatarGraphic(
+                            profile: profile,
+                            size: 90,
+                            brightness: brightness,
+                            borderWidth: 3,
                           ),
                           Positioned(
                             right: 0,
@@ -307,7 +204,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                     const SizedBox(height: 4),
                     Text(
                       'Your 30-day usage history and category corrections are stored locally on this device. Export them as a JSON backup before changing phones.',
-                      style: GoogleFonts.spaceGrotesk(
+                      style: AppTypography.spaceGrotesk(
                         fontSize: 12,
                         color: isLight
                             ? AppColors.lightSubtext
@@ -356,8 +253,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                                       CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'Export Data',
-                                      style: GoogleFonts.spaceGrotesk(
+                                      'Export Data (AI v2.0)',
+                                      style: AppTypography.spaceGrotesk(
                                         fontSize: 15,
                                         fontWeight: FontWeight.w700,
                                         color: isLight
@@ -366,8 +263,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                                       ),
                                     ),
                                     Text(
-                                      'Save to device as JSON',
-                                      style: GoogleFonts.spaceGrotesk(
+                                      'Save to public Downloads folder as JSON',
+                                      style: AppTypography.spaceGrotesk(
                                         fontSize: 12,
                                         color: isLight
                                             ? AppColors.lightSubtext
@@ -406,8 +303,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                                 width: 36,
                                 height: 36,
                                 decoration: BoxDecoration(
-                                  color: AppColors.success
-                                      .withValues(alpha: 0.15),
+                                  color: AppColors.surfaceSuccess(
+                                    isLight ? Brightness.light : Brightness.dark,
+                                  ),
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: _importing
@@ -416,9 +314,13 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                                         child: CircularProgressIndicator(
                                             strokeWidth: 2),
                                       )
-                                    : const Icon(
+                                    : Icon(
                                         Icons.download_outlined,
-                                        color: AppColors.success,
+                                        color: AppColors.onSurfaceSuccess(
+                                          isLight
+                                              ? Brightness.light
+                                              : Brightness.dark,
+                                        ),
                                         size: 20,
                                       ),
                               ),
@@ -429,8 +331,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                                       CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'Import Backup',
-                                      style: GoogleFonts.spaceGrotesk(
+                                      'Import Backup (SAF)',
+                                      style: AppTypography.spaceGrotesk(
                                         fontSize: 15,
                                         fontWeight: FontWeight.w700,
                                         color: isLight
@@ -439,8 +341,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                                       ),
                                     ),
                                     Text(
-                                      'Restore from a JSON backup file',
-                                      style: GoogleFonts.spaceGrotesk(
+                                      'Pick & restore v1 or v2 JSON backup',
+                                      style: AppTypography.spaceGrotesk(
                                         fontSize: 12,
                                         color: isLight
                                             ? AppColors.lightSubtext
@@ -462,8 +364,80 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                       ),
                     ),
 
+                    // ── PROTECTION & PERMISSIONS SHORTCUT ──────────────────
+                    const SizedBox(height: 28),
+                    _sectionLabel(
+                        'PROTECTION', AppColors.primary, isLight),
+                    const SizedBox(height: 10),
+                    Builder(
+                      builder: (ctx) {
+                        final osPerm = ref.watch(permissionProtectionProvider);
+                        final notifPrefs = ref.watch(notificationPrefsProvider);
+                        final health = ProtectionHealthSummary.evaluate(
+                          os: osPerm,
+                          prefs: notifPrefs,
+                        );
+                        return Container(
+                          decoration: NeubrutalistDecorations.standardCard(
+                              brightness: brightness),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () =>
+                                context.push(AppRoutes.permissionsProtection),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 14),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.security_rounded,
+                                    color: health.level ==
+                                            ProtectionStatusLevel.full
+                                        ? AppColors.onSurfaceSuccess(brightness)
+                                        : AppColors.onSurfaceWarning(
+                                            brightness),
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Permissions & Protection',
+                                          style: AppTypography.spaceGrotesk(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.primaryText(
+                                                brightness),
+                                          ),
+                                        ),
+                                        Text(
+                                          '${health.headline} · ${osPerm.grantedCount}/6 permissions active',
+                                          style: AppTypography.spaceGrotesk(
+                                            fontSize: 12,
+                                            color: AppColors.secondaryText(
+                                                brightness),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.chevron_right,
+                                    color:
+                                        AppColors.secondaryText(brightness),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+
                     // ── DANGER ZONE ────────────────────────────────────────
-                    const SizedBox(height: 36),
+                    const SizedBox(height: 28),
                     _sectionLabel('DANGER ZONE', AppColors.error, isLight),
                     const SizedBox(height: 10),
                     Container(
@@ -477,17 +451,17 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                             context: context,
                             builder: (ctx) => AlertDialog(
                               title: Text('Delete Account',
-                                  style: GoogleFonts.spaceGrotesk(
+                                  style: AppTypography.spaceGrotesk(
                                       fontWeight: FontWeight.w700)),
                               content: Text(
                                 'This action is permanent. All your data will be deleted.',
-                                style: GoogleFonts.spaceGrotesk(),
+                                style: AppTypography.spaceGrotesk(),
                               ),
                               actions: [
                                 TextButton(
                                   onPressed: () => Navigator.pop(ctx),
                                   child: Text('Cancel',
-                                      style: GoogleFonts.spaceGrotesk()),
+                                      style: AppTypography.spaceGrotesk()),
                                 ),
                                 TextButton(
                                   onPressed: () {
@@ -495,7 +469,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                                     // TODO: delete Firebase account + clear local DB
                                   },
                                   child: Text('Delete',
-                                      style: GoogleFonts.spaceGrotesk(
+                                      style: AppTypography.spaceGrotesk(
                                           color: AppColors.error)),
                                 ),
                               ],
@@ -512,7 +486,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                               const SizedBox(width: 12),
                               Text(
                                 'Delete Account',
-                                style: GoogleFonts.spaceGrotesk(
+                                style: AppTypography.spaceGrotesk(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w600,
                                   color: AppColors.error,
@@ -548,10 +522,10 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         const SizedBox(width: 8),
         Text(
           label,
-          style: GoogleFonts.spaceGrotesk(
-            fontSize: 11,
+          style: AppTypography.spaceGrotesk(
+            fontSize: 12,
             fontWeight: FontWeight.w800,
-            letterSpacing: 1.5,
+            letterSpacing: 1.4,
             color: color,
           ),
         ),
@@ -572,10 +546,10 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
       children: [
         Text(
           label,
-          style: GoogleFonts.spaceGrotesk(
-            fontSize: 11,
+          style: AppTypography.spaceGrotesk(
+            fontSize: 12,
             fontWeight: FontWeight.w700,
-            letterSpacing: 1.0,
+            letterSpacing: 0.9,
             color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
           ),
         ),
@@ -586,7 +560,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
             controller: controller,
             enabled: enabled,
             keyboardType: keyboardType,
-            style: GoogleFonts.spaceGrotesk(
+            style: AppTypography.spaceGrotesk(
               fontSize: 15,
               color: isLight
                   ? AppColors.lightOnBackground
@@ -596,7 +570,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
               border: InputBorder.none,
               contentPadding:
                   const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              hintStyle: GoogleFonts.spaceGrotesk(
+              hintStyle: AppTypography.spaceGrotesk(
                 color: isLight
                     ? AppColors.lightSubtext
                     : AppColors.darkSubtext,

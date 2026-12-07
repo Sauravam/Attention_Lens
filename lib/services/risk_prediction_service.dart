@@ -3,7 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/risk_prediction.dart';
 import '../models/category.dart';
 import '../models/burn_rate.dart';
+import 'budget_rules_service.dart';
+import 'equivalent_activity_service.dart';
 import 'local_db_service.dart';
+import 'suggestion_engine.dart';
 
 /// Phase 2, Model 1 — Personalised on-device risk prediction engine.
 ///
@@ -11,63 +14,46 @@ import 'local_db_service.dart';
 /// (EMA) baseline for each category on the current day-of-week. It then
 /// compares today's projected end-of-day usage against that personalised
 /// baseline to produce a risk score and human-readable reasoning.
-///
-/// Day-of-week filtering ensures the engine compares "like with like":
-/// a typical Sunday (relaxed) is never used as the baseline on a workday.
-///
-/// Outlier days (sick days, travel, holidays) are excluded from the
-/// baseline so they don't distort the normal picture.
-///
-/// Risk score = projected / ema_baseline:
-///   < 0.80  → null      (no risk — on track)
-///   0.80–1.0 → 'low'    (slightly elevated but likely fine)
-///   1.0–1.3 → 'medium'  (will match or slightly exceed usual worst day)
-///   > 1.3   → 'high'    (significantly above personal record)
-///
-/// Cold-start behaviour:
-///   If fewer than [_minHistoryDays] days of history exist for this
-///   day-of-week, the engine falls back to the simple burn-rate heuristic
-///   so the user always gets useful feedback from Day 1.
 class RiskPredictionService {
   final LocalDbService _db;
+  final SuggestionEngine _suggestionEngine;
+  static const EquivalentActivityService _equiv = EquivalentActivityService();
 
-  /// EMA decay factor. 0.85 = most recent day has 85% weight of the
-  /// previous step. Tune towards 1.0 for slower adaptation, towards 0.0
-  /// for faster (more volatile) adaptation.
   static const double _emaDecay = 0.85;
-
-  /// Below this number of same-day-of-week history rows, skip EMA and use
-  /// the burn-rate fallback instead.
   static const int _minHistoryDays = 3;
-
-  /// Result cache TTL — avoid re-running the full calculation on every
-  /// widget rebuild. Cache expires after 30 minutes.
   static const Duration _cacheTtl = Duration(minutes: 30);
 
   final Map<String, _CachedPrediction> _cache = {};
 
-  RiskPredictionService(this._db);
+  RiskPredictionService(
+    this._db, {
+    SuggestionEngine? suggestionEngine,
+  }) : _suggestionEngine = suggestionEngine ?? SuggestionEngine(_db);
 
   // ── Public API ───────────────────────────────────────────────────
 
-  /// Compute (or retrieve from cache) the risk prediction for [category].
-  ///
-  /// [burnRate] — current minutes-per-hour consumption rate (used both as
-  /// the projection engine and as the cold-start fallback predictor).
   Future<RiskPrediction?> predict({
     required Category category,
     required BurnRate burnRate,
+    int unfinishedDeepWorkMinutes = 0,
+    int unfinishedLearningMinutes = 0,
+    bool recordSuggestionHistory = true,
   }) async {
     if (category.allocatedMinutes <= 0) return null;
 
-    // Return cached result if fresh
     final cached = _cache[category.id];
     if (cached != null &&
         DateTime.now().difference(cached.computedAt) < _cacheTtl) {
       return cached.prediction;
     }
 
-    final prediction = await _compute(category, burnRate);
+    final prediction = await _compute(
+      category,
+      burnRate,
+      unfinishedDeepWorkMinutes: unfinishedDeepWorkMinutes,
+      unfinishedLearningMinutes: unfinishedLearningMinutes,
+      recordSuggestionHistory: recordSuggestionHistory,
+    );
     _cache[category.id] = _CachedPrediction(
       prediction: prediction,
       computedAt: DateTime.now(),
@@ -75,106 +61,92 @@ class RiskPredictionService {
     return prediction;
   }
 
-  /// Force-clear the cache for [categoryId] (call after markAsOutlier).
   void invalidate(String categoryId) => _cache.remove(categoryId);
 
-  /// Clear all cached results (call after saveDailyUsage sync).
   void invalidateAll() => _cache.clear();
 
   // ── Core EMA calculation ─────────────────────────────────────────
 
   Future<RiskPrediction?> _compute(
     Category category,
-    BurnRate burnRate,
-  ) async {
+    BurnRate burnRate, {
+    required int unfinishedDeepWorkMinutes,
+    required int unfinishedLearningMinutes,
+    required bool recordSuggestionHistory,
+  }) async {
     final now = DateTime.now();
     final hoursRemaining = (24 - now.hour - now.minute / 60.0).clamp(0.0, 24.0);
     final projectedAdditional = burnRate.minutesPerHour * hoursRemaining;
     final projectedTotal =
         (category.spentMinutes + projectedAdditional).clamp(0.0, double.infinity);
 
-    // ── Fetch same-day-of-week history ───────────────────────────
     final rows = await _db.getHistoricalForCategory(
       category: category.id,
       dayOfWeek: now.weekday,
     );
 
-    // ── Cold-start fallback ──────────────────────────────────────
     if (rows.length < _minHistoryDays) {
-      return _burnRateFallback(category, burnRate, projectedTotal, now);
+      return _burnRateFallback(
+        category,
+        burnRate,
+        projectedTotal,
+        now,
+        unfinishedDeepWorkMinutes: unfinishedDeepWorkMinutes,
+        unfinishedLearningMinutes: unfinishedLearningMinutes,
+        recordSuggestionHistory: recordSuggestionHistory,
+      );
     }
 
-    // ── EMA baseline calculation ─────────────────────────────────
-    // Rows are already ordered newest-first from LocalDbService.
     final emaBaseline = _computeEma(rows);
 
     if (emaBaseline <= 0) {
-      return _burnRateFallback(category, burnRate, projectedTotal, now);
+      return _burnRateFallback(
+        category,
+        burnRate,
+        projectedTotal,
+        now,
+        unfinishedDeepWorkMinutes: unfinishedDeepWorkMinutes,
+        unfinishedLearningMinutes: unfinishedLearningMinutes,
+        recordSuggestionHistory: recordSuggestionHistory,
+      );
     }
 
-    // ── Risk scoring ─────────────────────────────────────────────
     final riskScore = projectedTotal / emaBaseline;
     final spentPct = category.spentMinutes / category.allocatedMinutes;
-
-    // Also compute personal worst day for the reasoning string.
     final maxEver = rows.fold<int>(
       0,
       (m, r) => math.max(m, (r[LocalDbService.colMinutesSpent] as int? ?? 0)),
     );
 
-    // ── Build result ──────────────────────────────────────────────
+    final String? riskLevel;
     if (riskScore > 1.3) {
-      return _buildResult(
-        category: category,
-        riskLevel: 'high',
-        riskScore: riskScore,
-        projectedTotal: projectedTotal.round(),
-        emaBaseline: emaBaseline.round(),
-        maxEver: maxEver,
-        burnRate: burnRate,
-        hoursRemaining: hoursRemaining,
-        spentPct: spentPct,
-        now: now,
-      );
+      riskLevel = 'high';
     } else if (riskScore >= 1.0) {
-      return _buildResult(
-        category: category,
-        riskLevel: 'medium',
-        riskScore: riskScore,
-        projectedTotal: projectedTotal.round(),
-        emaBaseline: emaBaseline.round(),
-        maxEver: maxEver,
-        burnRate: burnRate,
-        hoursRemaining: hoursRemaining,
-        spentPct: spentPct,
-        now: now,
-      );
+      riskLevel = 'medium';
     } else if (riskScore >= 0.8) {
-      return _buildResult(
-        category: category,
-        riskLevel: 'low',
-        riskScore: riskScore,
-        projectedTotal: projectedTotal.round(),
-        emaBaseline: emaBaseline.round(),
-        maxEver: maxEver,
-        burnRate: burnRate,
-        hoursRemaining: hoursRemaining,
-        spentPct: spentPct,
-        now: now,
-      );
+      riskLevel = 'low';
+    } else {
+      return null;
     }
 
-    return null; // Safe — no nudge needed
+    return _buildResult(
+      category: category,
+      riskLevel: riskLevel,
+      riskScore: riskScore,
+      projectedTotal: projectedTotal.round(),
+      emaBaseline: emaBaseline.round(),
+      maxEver: maxEver,
+      streakDays: rows.length,
+      burnRate: burnRate,
+      hoursRemaining: hoursRemaining,
+      spentPct: spentPct,
+      now: now,
+      unfinishedDeepWorkMinutes: unfinishedDeepWorkMinutes,
+      unfinishedLearningMinutes: unfinishedLearningMinutes,
+      recordSuggestionHistory: recordSuggestionHistory,
+    );
   }
 
-  // ── EMA helper ───────────────────────────────────────────────────
-
-  /// Compute exponential moving average of minutes_spent across [rows].
-  ///
-  /// Rows are expected newest-first. The most recent row gets weight 1,
-  /// the next gets _emaDecay, then _emaDecay^2, etc.
-  ///
-  /// Formula:  EMA = Σ(v[i] × d^i) / Σ(d^i)   where d = _emaDecay
   double _computeEma(List<Map<String, dynamic>> rows) {
     double weightedSum = 0.0;
     double totalWeight = 0.0;
@@ -193,18 +165,22 @@ class RiskPredictionService {
 
   // ── Result builders ──────────────────────────────────────────────
 
-  RiskPrediction _buildResult({
+  Future<RiskPrediction> _buildResult({
     required Category category,
     required String riskLevel,
     required double riskScore,
     required int projectedTotal,
     required int emaBaseline,
     required int maxEver,
+    required int streakDays,
     required BurnRate burnRate,
     required double hoursRemaining,
     required double spentPct,
     required DateTime now,
-  }) {
+    required int unfinishedDeepWorkMinutes,
+    required int unfinishedLearningMinutes,
+    required bool recordSuggestionHistory,
+  }) async {
     final dayName = _dayName(now.weekday);
     final timeWindow = '${hoursRemaining.floor()}h remaining';
     final overshootMin = math.max(0, projectedTotal - category.allocatedMinutes);
@@ -220,13 +196,24 @@ class RiskPredictionService {
       overshootMin: overshootMin,
     );
 
-    final suggestion = _buildSuggestion(
-      category: category,
-      riskLevel: riskLevel,
-      overshootMin: overshootMin,
+    final sug = await _suggestionEngine.pickSuggestion(
+      SuggestionContext(
+        categoryId: category.id,
+        riskLevel: riskLevel,
+        spentMinutes: category.spentMinutes,
+        allocatedMinutes: category.allocatedMinutes,
+        baselineMinutes: emaBaseline,
+        projectedMinutes: projectedTotal,
+        unfinishedDeepWorkMinutes: unfinishedDeepWorkMinutes,
+        unfinishedLearningMinutes: unfinishedLearningMinutes,
+        streakDays: streakDays,
+        now: now,
+        equivalentActivity: _equiv.forMinutes(math.max(5, overshootMin)),
+      ),
+      recordHistory: recordSuggestionHistory,
     );
 
-    return RiskPrediction(
+    final prediction = RiskPrediction(
       id: '${category.id}_${now.millisecondsSinceEpoch}',
       categoryId: category.id,
       timeWindow: timeWindow,
@@ -236,20 +223,46 @@ class RiskPredictionService {
           'EMA baseline: ${emaBaseline}m | Projected: ${projectedTotal}m | '
           'Burn rate: ${burnRate.minutesPerHour.toStringAsFixed(1)}m/hr',
       generatedAt: now,
-      suggestion: suggestion,
+      suggestion: sug.message,
+      suggestionId: sug.suggestionId,
       projectedMinutes: projectedTotal,
       baselineMinutes: emaBaseline,
     );
+
+    if (recordSuggestionHistory) {
+      try {
+        await _db.saveRiskPredictionLog(
+          id: prediction.id,
+          date: BudgetRulesService.dateKey(now),
+          category: category.id,
+          riskLevel: riskLevel,
+          riskScore: riskScore,
+          coldStartFallback: false,
+          projectedMinutes: projectedTotal,
+          baselineMinutes: emaBaseline,
+          budgetMinutes: category.allocatedMinutes,
+          burnRateMph: burnRate.minutesPerHour,
+          reasoningText: reasoning,
+          drivingFactor: prediction.drivingFactor,
+          suggestionId: sug.suggestionId,
+          suggestionText: sug.message,
+          predictedAt: now,
+        );
+      } catch (_) {}
+    }
+
+    return prediction;
   }
 
-  /// Cold-start fallback: use simple burn-rate maths when not enough
-  /// history exists for the EMA engine.
-  RiskPrediction? _burnRateFallback(
+  Future<RiskPrediction?> _burnRateFallback(
     Category category,
     BurnRate burnRate,
     double projectedTotal,
-    DateTime now,
-  ) {
+    DateTime now, {
+    required int unfinishedDeepWorkMinutes,
+    required int unfinishedLearningMinutes,
+    required bool recordSuggestionHistory,
+  }) async {
     if (category.allocatedMinutes <= 0) return null;
     final projectedPct = projectedTotal / category.allocatedMinutes;
     final spentPct = category.spentMinutes / category.allocatedMinutes;
@@ -270,34 +283,73 @@ class RiskPredictionService {
       projectedTotal.round() - category.allocatedMinutes,
     );
 
-    return RiskPrediction(
+    final sug = await _suggestionEngine.pickSuggestion(
+      SuggestionContext(
+        categoryId: category.id,
+        riskLevel: riskLevel,
+        spentMinutes: category.spentMinutes,
+        allocatedMinutes: category.allocatedMinutes,
+        baselineMinutes: category.allocatedMinutes,
+        projectedMinutes: projectedTotal.round(),
+        unfinishedDeepWorkMinutes: unfinishedDeepWorkMinutes,
+        unfinishedLearningMinutes: unfinishedLearningMinutes,
+        streakDays: 0,
+        now: now,
+        equivalentActivity: _equiv.forMinutes(math.max(5, overshootMin)),
+      ),
+      recordHistory: recordSuggestionHistory,
+    );
+
+    final reasoning = riskLevel == 'high'
+        ? 'At your current rate you\'ll overspend ${category.name} by '
+            '${overshootMin}m today. Keep going and you\'ll have used '
+            '${projectedTotal.round()}m against your ${category.allocatedMinutes}m budget.'
+        : riskLevel == 'medium'
+            ? 'You\'re on pace to just hit your ${category.name} limit. '
+                'You\'ve used ${(spentPct * 100).round()}% already.'
+            : 'You\'ve used ${(spentPct * 100).round()}% of your '
+                '${category.name} budget. Slow down a little.';
+    final drivingFactor =
+        'Burn rate fallback: ${burnRate.minutesPerHour.toStringAsFixed(1)}m/hr';
+
+    final prediction = RiskPrediction(
       id: '${category.id}_${now.millisecondsSinceEpoch}',
       categoryId: category.id,
       timeWindow: '${(24 - now.hour)}h remaining',
       riskLevel: riskLevel,
-      reasoning: riskLevel == 'high'
-          ? 'At your current rate you\'ll overspend ${category.name} by '
-              '${overshootMin}m today. Keep going and you\'ll have used '
-              '${projectedTotal.round()}m against your ${category.allocatedMinutes}m budget.'
-          : riskLevel == 'medium'
-              ? 'You\'re on pace to just hit your ${category.name} limit. '
-                  'You\'ve used ${(spentPct * 100).round()}% already.'
-              : 'You\'ve used ${(spentPct * 100).round()}% of your '
-                  '${category.name} budget. Slow down a little.',
-      drivingFactor:
-          'Burn rate fallback: ${burnRate.minutesPerHour.toStringAsFixed(1)}m/hr',
+      reasoning: reasoning,
+      drivingFactor: drivingFactor,
       generatedAt: now,
-      suggestion: _buildSuggestion(
-        category: category,
-        riskLevel: riskLevel,
-        overshootMin: overshootMin,
-      ),
+      suggestion: sug.message,
+      suggestionId: sug.suggestionId,
       projectedMinutes: projectedTotal.round(),
       baselineMinutes: category.allocatedMinutes,
     );
-  }
 
-  // ── Human-readable strings ───────────────────────────────────────
+    if (recordSuggestionHistory) {
+      try {
+        await _db.saveRiskPredictionLog(
+          id: prediction.id,
+          date: BudgetRulesService.dateKey(now),
+          category: category.id,
+          riskLevel: riskLevel,
+          riskScore: projectedPct,
+          coldStartFallback: true,
+          projectedMinutes: projectedTotal.round(),
+          baselineMinutes: category.allocatedMinutes,
+          budgetMinutes: category.allocatedMinutes,
+          burnRateMph: burnRate.minutesPerHour,
+          reasoningText: reasoning,
+          drivingFactor: drivingFactor,
+          suggestionId: sug.suggestionId,
+          suggestionText: sug.message,
+          predictedAt: now,
+        );
+      } catch (_) {}
+    }
+
+    return prediction;
+  }
 
   String _buildReasoning({
     required Category category,
@@ -341,55 +393,26 @@ class RiskPredictionService {
     }
   }
 
-  /// Returns a short, actionable suggestion tailored to the category type.
-  String _buildSuggestion({
-    required Category category,
-    required String riskLevel,
-    required int overshootMin,
-  }) {
-    // Personalised by category name
-    switch (category.id) {
-      case 'social':
-      case 'Social':
-        return riskLevel == 'high'
-            ? 'Put the phone face-down for an hour. Reply to messages later.'
-            : 'Set a 10-minute timer before opening social apps.';
-      case 'entertainment':
-      case 'Entertainment':
-        return riskLevel == 'high'
-            ? 'Close the video app. Start a 5-min focus session instead.'
-            : 'Finish this episode, then take a break.';
-      case 'deepWork':
-      case 'Deep Work':
-        return 'Great focus today! Keep this momentum going.';
-      case 'learning':
-      case 'Learning':
-        return 'Nice study session. Take a short break to consolidate memory.';
-      default:
-        return riskLevel == 'high'
-            ? 'Take a screen break — your eyes will thank you.'
-            : 'You\'re doing well — keep an eye on your pace.';
-    }
-  }
-
   String _dayName(int weekday) {
     const names = [
-      '', 'Monday', 'Tuesday', 'Wednesday',
-      'Thursday', 'Friday', 'Saturday', 'Sunday',
+      '',
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
     ];
     return weekday >= 1 && weekday <= 7 ? names[weekday] : 'Today';
   }
 }
-
-// ── Cache helper ──────────────────────────────────────────────────
 
 class _CachedPrediction {
   final RiskPrediction? prediction;
   final DateTime computedAt;
   const _CachedPrediction({required this.prediction, required this.computedAt});
 }
-
-// ── Riverpod provider ─────────────────────────────────────────────
 
 final riskPredictionServiceProvider = Provider<RiskPredictionService>((ref) {
   final db = ref.watch(localDbServiceProvider);

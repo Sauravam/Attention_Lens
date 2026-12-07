@@ -52,11 +52,17 @@ class CategoryIcon extends StatelessWidget {
     final brightness = Theme.of(context).brightness;
     final isLight = brightness == Brightness.light;
 
+    final bgColor = Color.alphaBlend(
+      color.withValues(alpha: isLight ? 0.16 : 0.24),
+      isLight ? AppColors.lightSurface : AppColors.darkSurface,
+    );
+    final iconFg = AppColors.accessibleColorForRaw(color, brightness);
+
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: color.withValues(alpha: isLight ? 0.15 : 0.25),
+        color: bgColor,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: isLight ? AppColors.lightBorder : AppColors.darkBorder,
@@ -65,7 +71,7 @@ class CategoryIcon extends StatelessWidget {
       ),
       child: Icon(
         icon,
-        color: color,
+        color: iconFg,
         size: size * 0.5,
       ),
     );

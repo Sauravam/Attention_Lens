@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
+import '../theme/app_typography.dart';
 import '../providers/permission_provider.dart';
 import '../theme/app_colors.dart';
 
@@ -85,9 +85,10 @@ class _UsagePermissionDialogState extends ConsumerState<UsagePermissionDialog>
 
   @override
   Widget build(BuildContext context) {
-    final isLight = Theme.of(context).brightness == Brightness.light;
-    final bg = isLight ? Colors.white : const Color(0xFF1A1A2E);
-    final onBg = isLight ? AppColors.lightOnBackground : Colors.white;
+    final brightness = Theme.of(context).brightness;
+    final isLight = brightness == Brightness.light;
+    final bg = isLight ? AppColors.lightSurface : AppColors.darkSurface;
+    final onBg = isLight ? AppColors.lightOnBackground : AppColors.darkOnBackground;
     final subtext = isLight ? AppColors.lightSubtext : AppColors.darkSubtext;
     final border = isLight ? AppColors.lightBorder : AppColors.darkBorder;
 
@@ -120,13 +121,16 @@ class _UsagePermissionDialogState extends ConsumerState<UsagePermissionDialog>
                     width: 52,
                     height: 52,
                     decoration: BoxDecoration(
-                      color: AppColors.warning.withValues(alpha: 0.15),
+                      color: AppColors.surfaceWarning(brightness),
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppColors.warning, width: 2),
+                      border: Border.all(
+                        color: AppColors.borderWarning(brightness),
+                        width: 2,
+                      ),
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.bar_chart_rounded,
-                      color: AppColors.warning,
+                      color: AppColors.onSurfaceWarning(brightness),
                       size: 26,
                     ),
                   ),
@@ -137,7 +141,7 @@ class _UsagePermissionDialogState extends ConsumerState<UsagePermissionDialog>
                       children: [
                         Text(
                           'Usage Access Needed',
-                          style: GoogleFonts.spaceGrotesk(
+                          style: AppTypography.spaceGrotesk(
                             fontSize: 18,
                             fontWeight: FontWeight.w900,
                             color: onBg,
@@ -146,10 +150,10 @@ class _UsagePermissionDialogState extends ConsumerState<UsagePermissionDialog>
                         const SizedBox(height: 2),
                         Text(
                           'Permission missing or revoked',
-                          style: GoogleFonts.spaceGrotesk(
+                          style: AppTypography.spaceGrotesk(
                             fontSize: 12,
-                            color: AppColors.warning,
-                            fontWeight: FontWeight.w600,
+                            color: AppColors.onSurfaceWarning(brightness),
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ],
@@ -165,7 +169,7 @@ class _UsagePermissionDialogState extends ConsumerState<UsagePermissionDialog>
                 'Attention Lens tracks your daily screen time to manage your '
                 'attention budget. Without Usage Access, tracking stops and '
                 'your wallets show no data.',
-                style: GoogleFonts.spaceGrotesk(
+                style: AppTypography.spaceGrotesk(
                   fontSize: 14,
                   color: subtext,
                   height: 1.55,
@@ -179,28 +183,30 @@ class _UsagePermissionDialogState extends ConsumerState<UsagePermissionDialog>
                 width: double.infinity,
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.06),
+                  color: AppColors.surfaceAccent(brightness),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: AppColors.primary.withValues(alpha: 0.25),
+                    color: AppColors.borderAccent(brightness),
                     width: 1.5,
                   ),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.info_outline,
-                        color: AppColors.primary, size: 16),
+                    Icon(
+                      Icons.info_outline,
+                      color: AppColors.onSurfaceAccent(brightness),
+                      size: 16,
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         'Settings → Apps → Special app access → '
                         'Usage access → Attention Lens → toggle ON',
-                        style: GoogleFonts.spaceGrotesk(
+                        style: AppTypography.spaceGrotesk(
                           fontSize: 12,
-                          color: isLight
-                              ? AppColors.lightOnBackground
-                              : Colors.white70,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.onSurfaceAccent(brightness),
                           height: 1.4,
                         ),
                       ),
@@ -232,7 +238,9 @@ class _UsagePermissionDialogState extends ConsumerState<UsagePermissionDialog>
                             ),
                             boxShadow: [
                               BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.25),
+                                color: isLight
+                                    ? AppColors.lightShadow
+                                    : AppColors.darkShadow,
                                 offset: const Offset(4, 4),
                                 blurRadius: 0,
                               ),
@@ -241,10 +249,10 @@ class _UsagePermissionDialogState extends ConsumerState<UsagePermissionDialog>
                           child: Center(
                             child: Text(
                               'Grant Access →',
-                              style: GoogleFonts.spaceGrotesk(
+                              style: AppTypography.spaceGrotesk(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w800,
-                                color: Colors.white,
+                                color: AppColors.lightOnPrimary,
                               ),
                             ),
                           ),
@@ -258,13 +266,16 @@ class _UsagePermissionDialogState extends ConsumerState<UsagePermissionDialog>
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.lock_outline, size: 13, color: subtext),
-                  const SizedBox(width: 5),
-                  Text(
-                    'All data stays on your device — nothing is shared.',
-                    style: GoogleFonts.spaceGrotesk(
-                      fontSize: 11,
-                      color: subtext,
+                  Icon(Icons.lock_outline, size: 14, color: subtext),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      'All data stays on your device — nothing is shared.',
+                      style: AppTypography.spaceGrotesk(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: subtext,
+                      ),
                     ),
                   ),
                 ],

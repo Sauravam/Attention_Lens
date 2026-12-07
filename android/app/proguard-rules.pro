@@ -38,3 +38,8 @@
 # Keep app entry points
 -keep class com.attentionlens.attention_lens.** { *; }
 -keep class com.attentionlens.attention_lens.MainActivity { *; }
+
+# Flutter deferred components / Play Core optional classes (not used, avoid R8 warnings)
+-dontwarn com.google.android.play.core.splitcompat.**
+-dontwarn com.google.android.play.core.splitinstall.**
+-dontwarn com.google.android.play.core.tasks.**

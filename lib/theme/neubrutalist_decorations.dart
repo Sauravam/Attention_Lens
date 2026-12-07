@@ -9,6 +9,17 @@ import 'app_colors.dart';
 class NeubrutalistDecorations {
   NeubrutalistDecorations._();
 
+  /// Ensures any card/banner background stays 100% opaque so solid hard-offset
+  /// shadows never bleed behind translucent colors.
+  static Color opaqueSurface(Color? candidate, Brightness brightness) {
+    final base = brightness == Brightness.light
+        ? AppColors.lightSurface
+        : AppColors.darkSurface;
+    if (candidate == null || candidate.a == 0) return base;
+    if (candidate.a < 1.0) return Color.alphaBlend(candidate, base);
+    return candidate;
+  }
+
   // ── Standard card ──
   static BoxDecoration standardCard({
     required Brightness brightness,
@@ -16,7 +27,7 @@ class NeubrutalistDecorations {
   }) {
     final isLight = brightness == Brightness.light;
     return BoxDecoration(
-      color: backgroundColor ?? (isLight ? AppColors.lightSurface : AppColors.darkSurface),
+      color: opaqueSurface(backgroundColor, brightness),
       border: Border.all(
         color: isLight ? AppColors.lightBorder : AppColors.darkBorder,
         width: 2,
@@ -38,7 +49,7 @@ class NeubrutalistDecorations {
   }) {
     final isLight = brightness == Brightness.light;
     return BoxDecoration(
-      color: backgroundColor ?? (isLight ? AppColors.lightSurface : AppColors.darkSurface),
+      color: opaqueSurface(backgroundColor, brightness),
       border: Border.all(
         color: isLight ? AppColors.lightBorder : AppColors.darkBorder,
         width: 4,
@@ -82,14 +93,14 @@ class NeubrutalistDecorations {
     );
   }
 
-  // ── Section card with colored background (parental controls sections) ──
+  // ── Section card with colored background ──
   static BoxDecoration sectionCard({
     required Brightness brightness,
     required Color backgroundColor,
   }) {
     final isLight = brightness == Brightness.light;
     return BoxDecoration(
-      color: backgroundColor,
+      color: opaqueSurface(backgroundColor, brightness),
       border: Border.all(
         color: isLight ? AppColors.lightBorder : AppColors.darkBorder,
         width: 2,

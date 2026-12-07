@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import '../theme/app_typography.dart';
 import '../theme/app_colors.dart';
 
 /// Sub-page header with back arrow, brand name, and page title.
-/// Used on Settings sub-screens (Account, Notifications, Parental Controls).
+/// Used on Settings sub-screens (Account, Notifications) and Budget Planner.
 class SubPageHeader extends StatelessWidget {
   final String pageTitle;
   final VoidCallback? onBack;
@@ -47,25 +47,33 @@ class SubPageHeader extends StatelessWidget {
           const SizedBox(width: 12),
 
           // Brand name
-          Text(
-            'Attention Lens',
-            style: GoogleFonts.spaceGrotesk(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: isLight ? AppColors.lightOnBackground : AppColors.darkOnBackground,
+          Expanded(
+            child: Text(
+              'Attention Lens',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.spaceGrotesk(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: isLight ? AppColors.lightOnBackground : AppColors.darkOnBackground,
+              ),
             ),
           ),
 
-          const Spacer(),
+          const SizedBox(width: 8),
 
           // Page title
-          Text(
-            pageTitle.toUpperCase(),
-            style: GoogleFonts.spaceGrotesk(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
-              letterSpacing: 1.0,
+          Flexible(
+            child: Text(
+              pageTitle.toUpperCase(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.spaceGrotesk(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
+                letterSpacing: 1.0,
+              ),
             ),
           ),
         ],

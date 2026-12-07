@@ -46,8 +46,8 @@ class BudgetService {
     );
   }
 
-  /// Check if a category is overspent (spent > allocated).
-  bool isOverspent(Category cat) => cat.spentMinutes > cat.allocatedMinutes;
+  /// Check if a category is overdrawn (spent >= allocated).
+  bool isOverspent(Category cat) => cat.spentMinutes >= cat.allocatedMinutes;
 
   /// Check if a category is near its limit (80–99% spent).
   bool isNearLimit(Category cat) {

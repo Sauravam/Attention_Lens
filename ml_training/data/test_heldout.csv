@@ -1,0 +1,201 @@
+app_name,package_id,input_text,label,source
+Airtable,com.airtable.airtable,Airtable com.airtable.airtable,deep_work,heldout_manual
+Coda,io.coda.android,Coda io.coda.android,deep_work,heldout_manual
+Bear Notes,net.shinyfrog.bear,Bear Notes net.shinyfrog.bear,deep_work,heldout_manual
+Workflowy,com.workflowy.android,Workflowy com.workflowy.android,deep_work,heldout_manual
+Craft Docs,com.lukilabs.craft,Craft Docs com.lukilabs.craft,deep_work,heldout_manual
+Logseq,com.logseq.app,Logseq com.logseq.app,deep_work,heldout_manual
+Joplin,net.cozic.joplin,Joplin net.cozic.joplin,deep_work,heldout_manual
+Standard Notes,com.standardnotes,Standard Notes com.standardnotes,deep_work,heldout_manual
+Basecamp,com.basecamp.bc3,Basecamp com.basecamp.bc3,deep_work,heldout_manual
+Wrike,com.wrike,Wrike com.wrike,deep_work,heldout_manual
+Smartsheet,com.smartsheet.android,Smartsheet com.smartsheet.android,deep_work,heldout_manual
+Miro,com.realtimeboard.miro,Miro com.realtimeboard.miro,deep_work,heldout_manual
+Mural,co.mural.android,Mural co.mural.android,deep_work,heldout_manual
+Microsoft OneNote,com.microsoft.office.onenote,Microsoft OneNote com.microsoft.office.onenote,deep_work,heldout_manual
+Microsoft Planner,com.microsoft.planner,Microsoft Planner com.microsoft.planner,deep_work,heldout_manual
+Google Tasks,com.google.android.apps.tasks,Google Tasks com.google.android.apps.tasks,deep_work,heldout_manual
+Pomodone,com.pomodoneapp,Pomodone com.pomodoneapp,deep_work,heldout_manual
+Toggl Track,com.toggl.giskard,Toggl Track com.toggl.giskard,deep_work,heldout_manual
+Clockify,me.clockify.android,Clockify me.clockify.android,deep_work,heldout_manual
+Harvest Time Tracker,com.harvestapp,Harvest Time Tracker com.harvestapp,deep_work,heldout_manual
+Habitica,com.habitrpg.android.habitica,Habitica com.habitrpg.android.habitica,deep_work,heldout_manual
+Loop Habit Tracker,org.isoron.uhabits,Loop Habit Tracker org.isoron.uhabits,deep_work,heldout_manual
+Mattermost,com.mattermost.rn,Mattermost com.mattermost.rn,deep_work,heldout_manual
+Rocket Chat,chat.rocket.android,Rocket Chat chat.rocket.android,deep_work,heldout_manual
+Zoho Workplace,com.zoho.workplace,Zoho Workplace com.zoho.workplace,deep_work,heldout_manual
+Freshdesk,com.freshdesk.helpdesk,Freshdesk com.freshdesk.helpdesk,deep_work,heldout_manual
+Zendesk Support,com.zendesk.android,Zendesk Support com.zendesk.android,deep_work,heldout_manual
+GitLab,com.gitlab.android,GitLab com.gitlab.android,deep_work,heldout_manual
+Bitbucket,com.atlassian.bitbucket,Bitbucket com.atlassian.bitbucket,deep_work,heldout_manual
+VS Code Mobile,com.vscode.editor,VS Code Mobile com.vscode.editor,deep_work,heldout_manual
+Acode Code Editor,com.foxdebug.acodefree,Acode Code Editor com.foxdebug.acodefree,deep_work,heldout_manual
+DroidEdit,com.aor.droidedit,DroidEdit com.aor.droidedit,deep_work,heldout_manual
+iA Writer,net.ia.iawriter,iA Writer net.ia.iawriter,deep_work,heldout_manual
+Ulysses Writing,com.ulyssesapp.android,Ulysses Writing com.ulyssesapp.android,deep_work,heldout_manual
+Scrivener,com.literatureandlatte.scrivener,Scrivener com.literatureandlatte.scrivener,deep_work,heldout_manual
+Grammarly Keyboard,com.grammarly.android.keyboard,Grammarly Keyboard com.grammarly.android.keyboard,deep_work,heldout_manual
+DeepL Write,com.deepl.write,DeepL Write com.deepl.write,deep_work,heldout_manual
+XMind Mind Mapping,net.xmind.doughnut,XMind Mind Mapping net.xmind.doughnut,deep_work,heldout_manual
+SimpleMind,com.modelmakertools.simplemindpro,SimpleMind com.modelmakertools.simplemindpro,deep_work,heldout_manual
+Loom Screen Recorder,com.loom.android,Loom Screen Recorder com.loom.android,deep_work,heldout_manual
+Mastodon,org.joinmastodon.android,Mastodon org.joinmastodon.android,social,heldout_manual
+Element Matrix,im.vector.app,Element Matrix im.vector.app,social,heldout_manual
+Session Private Messenger,network.loki.messenger,Session Private Messenger network.loki.messenger,social,heldout_manual
+Briar,org.briarproject.briar.android,Briar org.briarproject.briar.android,social,heldout_manual
+GroupMe,com.groupme.android,GroupMe com.groupme.android,social,heldout_manual
+KakaoTalk,com.kakao.talk,KakaoTalk com.kakao.talk,social,heldout_manual
+Zalo,com.zing.zalo,Zalo com.zing.zalo,social,heldout_manual
+Vero,co.vero.app,Vero co.vero.app,social,heldout_manual
+Nextdoor,com.nextdoor,Nextdoor com.nextdoor,social,heldout_manual
+Fishbowl,com.fishbowlapp,Fishbowl com.fishbowlapp,social,heldout_manual
+Blind Workplace Chat,com.teamblind.blind,Blind Workplace Chat com.teamblind.blind,social,heldout_manual
+Marco Polo,co.happybits.marcopolo,Marco Polo co.happybits.marcopolo,social,heldout_manual
+Locket Widget,com.locket.Locket,Locket Widget com.locket.Locket,social,heldout_manual
+Tandem,net.tandem,Tandem net.tandem,social,heldout_manual
+HelloTalk,com.hellotalk,HelloTalk com.hellotalk,social,heldout_manual
+OkCupid,com.okcupid.okcupid,OkCupid com.okcupid.okcupid,social,heldout_manual
+Coffee Meets Bagel,com.coffeemeetsbagel,Coffee Meets Bagel com.coffeemeetsbagel,social,heldout_manual
+Happn,com.ftw_and_co.happn,Happn com.ftw_and_co.happn,social,heldout_manual
+Aisle Dating,com.aisle.app,Aisle Dating com.aisle.app,social,heldout_manual
+Jeevansathi,com.jeevansathi.android,Jeevansathi com.jeevansathi.android,social,heldout_manual
+Shaadi.com,com.shaadi.android,Shaadi.com com.shaadi.android,social,heldout_manual
+Skype,com.skype.raider,Skype com.skype.raider,social,heldout_manual
+Google Chat,com.google.android.apps.dynamite,Google Chat com.google.android.apps.dynamite,social,heldout_manual
+Guilded,gg.guilded,Guilded gg.guilded,social,heldout_manual
+Amino Communities,com.narvii.amino.master,Amino Communities com.narvii.amino.master,social,heldout_manual
+MeWe,com.mewe,MeWe com.mewe,social,heldout_manual
+Tumile,com.tumile.videochat,Tumile com.tumile.videochat,social,heldout_manual
+Azar Video Chat,com.azarlive.android,Azar Video Chat com.azarlive.android,social,heldout_manual
+Yubo,co.yellw.yellowapp,Yubo co.yellw.yellowapp,social,heldout_manual
+Wink,com.nine.wink,Wink com.nine.wink,social,heldout_manual
+Slowly Pen Pal,com.slowlyapp,Slowly Pen Pal com.slowlyapp,social,heldout_manual
+Bottled,com.bottledapp.bottled,Bottled com.bottledapp.bottled,social,heldout_manual
+Nostr Amethyst,com.vitorpamplona.amethyst,Nostr Amethyst com.vitorpamplona.amethyst,social,heldout_manual
+Zulip,com.zulipmobile,Zulip com.zulipmobile,social,heldout_manual
+Chime,com.amazon.chime,Chime com.amazon.chime,social,heldout_manual
+Threema,ch.threema.app,Threema ch.threema.app,social,heldout_manual
+Wire,com.wire,Wire com.wire,social,heldout_manual
+Wickr Me,com.mywickr.wickr2,Wickr Me com.mywickr.wickr2,social,heldout_manual
+Beeper,com.beeper.chat,Beeper com.beeper.chat,social,heldout_manual
+Texts,com.texts.android,Texts com.texts.android,social,heldout_manual
+Skillshare,com.skillshare.Skillshare,Skillshare com.skillshare.Skillshare,learning,heldout_manual
+MasterClass,com.yanka.mc,MasterClass com.yanka.mc,learning,heldout_manual
+Pluralsight,com.pluralsight,Pluralsight com.pluralsight,learning,heldout_manual
+DataCamp,com.datacamp,DataCamp com.datacamp,learning,heldout_manual
+Udacity,com.udacity.android,Udacity com.udacity.android,learning,heldout_manual
+FutureLearn,com.futurelearn.android,FutureLearn com.futurelearn.android,learning,heldout_manual
+Alison Courses,com.alison.mobile,Alison Courses com.alison.mobile,learning,heldout_manual
+NPTEL,in.ac.iitm.nptel,NPTEL in.ac.iitm.nptel,learning,heldout_manual
+SWAYAM,in.gov.swayam.app,SWAYAM in.gov.swayam.app,learning,heldout_manual
+DIKSHA,in.gov.diksha.app,DIKSHA in.gov.diksha.app,learning,heldout_manual
+DoubtNut,com.doubtnutapp,DoubtNut com.doubtnutapp,learning,heldout_manual
+Gradeup Exam Prep,co.gradeup.android,Gradeup Exam Prep co.gradeup.android,learning,heldout_manual
+Testbook,com.testbook.tbapp,Testbook com.testbook.tbapp,learning,heldout_manual
+Adda247,com.adda247.app,Adda247 com.adda247.app,learning,heldout_manual
+Busuu Spanish,com.busuu.android.es,Busuu Spanish com.busuu.android.es,learning,heldout_manual
+Rosetta Stone,air.com.rosettastone.mobile.CoursePlayer,Rosetta Stone air.com.rosettastone.mobile.CoursePlayer,learning,heldout_manual
+italki,com.italki.app,italki com.italki.app,learning,heldout_manual
+Clozemaster,com.clozemaster.v2,Clozemaster com.clozemaster.v2,learning,heldout_manual
+Elevate Brain Training,com.elevateapp.elevate,Elevate Brain Training com.elevateapp.elevate,learning,heldout_manual
+Lumosity,com.lumoslabs.lumosity,Lumosity com.lumoslabs.lumosity,learning,heldout_manual
+Peak Brain Games,com.brainbow.peak.app,Peak Brain Games com.brainbow.peak.app,learning,heldout_manual
+Yousician,com.yousician.yousician,Yousician com.yousician.yousician,learning,heldout_manual
+Simply Piano,com.joytunes.simplypiano,Simply Piano com.joytunes.simplypiano,learning,heldout_manual
+Fender Play,com.fender.play,Fender Play com.fender.play,learning,heldout_manual
+Mimo Python,com.mimo.python,Mimo Python com.mimo.python,learning,heldout_manual
+Enki Coding,com.enki.insights,Enki Coding com.enki.insights,learning,heldout_manual
+Programming Hub,com.freeit.java,Programming Hub com.freeit.java,learning,heldout_manual
+GeeksforGeeks,free.programming.programming,GeeksforGeeks free.programming.programming,learning,heldout_manual
+LeetCode,com.leetcode.android,LeetCode com.leetcode.android,learning,heldout_manual
+HackerRank,com.hackerrank.android,HackerRank com.hackerrank.android,learning,heldout_manual
+WolframAlpha,com.wolfram.android.alpha,WolframAlpha com.wolfram.android.alpha,learning,heldout_manual
+GeoGebra Graphing,org.geogebra.android,GeoGebra Graphing org.geogebra.android,learning,heldout_manual
+Desmos Graphing,com.desmos.calculator,Desmos Graphing com.desmos.calculator,learning,heldout_manual
+Symbolab Math,com.devsense.symbolab,Symbolab Math com.devsense.symbolab,learning,heldout_manual
+TED,com.ted.android,TED com.ted.android,learning,heldout_manual
+Blinkist,com.blinkslabs.blinkist.android,Blinkist com.blinkslabs.blinkist.android,learning,heldout_manual
+Headway Book Summaries,com.headway.books,Headway Book Summaries com.headway.books,learning,heldout_manual
+Scribd,com.scribd.app.reader0,Scribd com.scribd.app.reader0,learning,heldout_manual
+Kobo Books,com.kobobooks.android,Kobo Books com.kobobooks.android,learning,heldout_manual
+Merriam-Webster Dictionary,com.merriamwebster,Merriam-Webster Dictionary com.merriamwebster,learning,heldout_manual
+Vimeo,com.vimeo.android.videoapp,Vimeo com.vimeo.android.videoapp,entertainment,heldout_manual
+Dailymotion,com.dailymotion.dailymotion,Dailymotion com.dailymotion.dailymotion,entertainment,heldout_manual
+Rumble,com.rumble.battles,Rumble com.rumble.battles,entertainment,heldout_manual
+Hulu,com.hulu.plus,Hulu com.hulu.plus,entertainment,heldout_manual
+Max HBO,com.wbd.stream,Max HBO com.wbd.stream,entertainment,heldout_manual
+Peacock TV,com.peacocktv.peacockandroid,Peacock TV com.peacocktv.peacockandroid,entertainment,heldout_manual
+Paramount+,com.cbs.ott,Paramount+ com.cbs.ott,entertainment,heldout_manual
+MUBI,com.mubi,MUBI com.mubi,entertainment,heldout_manual
+Plex,com.plexapp.android,Plex com.plexapp.android,entertainment,heldout_manual
+Kodi,org.xbmc.kodi,Kodi org.xbmc.kodi,entertainment,heldout_manual
+Tubi TV,com.tubitv,Tubi TV com.tubitv,entertainment,heldout_manual
+Pluto TV,tv.pluto.android,Pluto TV tv.pluto.android,entertainment,heldout_manual
+AHA Video,ahaflix.tv,AHA Video ahaflix.tv,entertainment,heldout_manual
+Hoichoi,com.viewlift.hoichoi,Hoichoi com.viewlift.hoichoi,entertainment,heldout_manual
+Hungama Music,com.hungama.myplay.activity,Hungama Music com.hungama.myplay.activity,entertainment,heldout_manual
+Deezer,deezer.android.app,Deezer deezer.android.app,entertainment,heldout_manual
+Tidal,com.aspiro.tidal,Tidal com.aspiro.tidal,entertainment,heldout_manual
+Bandcamp,com.bandcamp.android,Bandcamp com.bandcamp.android,entertainment,heldout_manual
+Pocket Casts,au.com.shiftyjelly.pocketcasts,Pocket Casts au.com.shiftyjelly.pocketcasts,entertainment,heldout_manual
+AntennaPod,de.danoeh.antennapod,AntennaPod de.danoeh.antennapod,entertainment,heldout_manual
+TuneIn Radio,tunein.player,TuneIn Radio tunein.player,entertainment,heldout_manual
+WEBTOON,com.naver.linewebtoon,WEBTOON com.naver.linewebtoon,entertainment,heldout_manual
+Manga Plus,jp.co.shueisha.mangaplus,Manga Plus jp.co.shueisha.mangaplus,entertainment,heldout_manual
+Roblox,com.roblox.client,Roblox com.roblox.client,entertainment,heldout_manual
+Minecraft,com.mojang.minecraftpe,Minecraft com.mojang.minecraftpe,entertainment,heldout_manual
+Among Us,com.innersloth.spacemafia,Among Us com.innersloth.spacemafia,entertainment,heldout_manual
+Brawl Stars,com.supercell.brawlstars,Brawl Stars com.supercell.brawlstars,entertainment,heldout_manual
+Clash Royale,com.supercell.clashroyale,Clash Royale com.supercell.clashroyale,entertainment,heldout_manual
+Genshin Impact,com.miHoYo.GenshinImpact,Genshin Impact com.miHoYo.GenshinImpact,entertainment,heldout_manual
+Subway Surfers,com.kiloo.subwaysurf,Subway Surfers com.kiloo.subwaysurf,entertainment,heldout_manual
+Temple Run 2,com.imangi.templerun2,Temple Run 2 com.imangi.templerun2,entertainment,heldout_manual
+Free Fire MAX,com.dts.freefiremax,Free Fire MAX com.dts.freefiremax,entertainment,heldout_manual
+Call of Duty Mobile,com.activision.callofduty.shooter,Call of Duty Mobile com.activision.callofduty.shooter,entertainment,heldout_manual
+Chess.com,com.chess,Chess.com com.chess,entertainment,heldout_manual
+Lichess,org.lichess.mobileapp,Lichess org.lichess.mobileapp,entertainment,heldout_manual
+Letterboxd,com.letterboxd.letterboxd,Letterboxd com.letterboxd.letterboxd,entertainment,heldout_manual
+BookMyShow,com.bt.bms,BookMyShow com.bt.bms,entertainment,heldout_manual
+FanCode,com.fancode.android,FanCode com.fancode.android,entertainment,heldout_manual
+Cricbuzz,com.cricbuzz.android,Cricbuzz com.cricbuzz.android,entertainment,heldout_manual
+ESPN,com.espn.score_center,ESPN com.espn.score_center,entertainment,heldout_manual
+Google Translate,com.google.android.apps.translate,Google Translate com.google.android.apps.translate,utility,heldout_manual
+Google Lens,com.google.ar.lens,Google Lens com.google.ar.lens,utility,heldout_manual
+Google Clock,com.google.android.deskclock,Google Clock com.google.android.deskclock,utility,heldout_manual
+Google Calculator,com.google.android.calculator,Google Calculator com.google.android.calculator,utility,heldout_manual
+Google Authenticator,com.google.android.apps.authenticator,Google Authenticator com.google.android.apps.authenticator,utility,heldout_manual
+1Password,com.onepassword.android,1Password com.onepassword.android,utility,heldout_manual
+Dashlane,com.dashlane,Dashlane com.dashlane,utility,heldout_manual
+NordVPN,com.nordvpn.android,NordVPN com.nordvpn.android,utility,heldout_manual
+ProtonVPN,ch.protonvpn.android,ProtonVPN ch.protonvpn.android,utility,heldout_manual
+ProtonMail,ch.protonmail.android,ProtonMail ch.protonmail.android,utility,heldout_manual
+Microsoft Outlook,com.microsoft.office.outlook,Microsoft Outlook com.microsoft.office.outlook,utility,heldout_manual
+BlueMail,me.bluemail.mail,BlueMail me.bluemail.mail,utility,heldout_manual
+DuckDuckGo Browser,com.duckduckgo.mobile.android,DuckDuckGo Browser com.duckduckgo.mobile.android,utility,heldout_manual
+Opera Browser,com.opera.browser,Opera Browser com.opera.browser,utility,heldout_manual
+Waze,com.waze,Waze com.waze,utility,heldout_manual
+Citymapper,com.citymapper.app.release,Citymapper com.citymapper.app.release,utility,heldout_manual
+Moovit,com.tranzmate,Moovit com.tranzmate,utility,heldout_manual
+Chalo Bus,app.zophop,Chalo Bus app.zophop,utility,heldout_manual
+RedBus,in.redbus.android,RedBus in.redbus.android,utility,heldout_manual
+MakeMyTrip,com.makemytrip,MakeMyTrip com.makemytrip,utility,heldout_manual
+Goibibo,com.goibibo,Goibibo com.goibibo,utility,heldout_manual
+Ixigo Trains,com.ixigo.train.ixitrain,Ixigo Trains com.ixigo.train.ixitrain,utility,heldout_manual
+HDFC Bank,com.snapwork.hdfc,HDFC Bank com.snapwork.hdfc,utility,heldout_manual
+SBI YONO,com.sbi.lotusintouch,SBI YONO com.sbi.lotusintouch,utility,heldout_manual
+ICICI iMobile,com.csam.icici.bank.imobile,ICICI iMobile com.csam.icici.bank.imobile,utility,heldout_manual
+Axis Mobile,com.axis.mobile,Axis Mobile com.axis.mobile,utility,heldout_manual
+Splitwise,com.Splitwise.SplitwiseMobile,Splitwise com.Splitwise.SplitwiseMobile,utility,heldout_manual
+Wise,com.transferwise.android,Wise com.transferwise.android,utility,heldout_manual
+Revolut,com.revolut.revolut,Revolut com.revolut.revolut,utility,heldout_manual
+BigBasket,com.bigbasket.mobileapp,BigBasket com.bigbasket.mobileapp,utility,heldout_manual
+Myntra,com.myntra.android,Myntra com.myntra.android,utility,heldout_manual
+Ajio,com.ril.ajio,Ajio com.ril.ajio,utility,heldout_manual
+Meesho,com.meesho.supply,Meesho com.meesho.supply,utility,heldout_manual
+Nykaa,com.fsn.nds,Nykaa com.fsn.nds,utility,heldout_manual
+AccuWeather,com.accuweather.android,AccuWeather com.accuweather.android,utility,heldout_manual
+Windy Weather,com.windyty.android,Windy Weather com.windyty.android,utility,heldout_manual
+Adobe Acrobat Reader,com.adobe.reader,Adobe Acrobat Reader com.adobe.reader,utility,heldout_manual
+Microsoft Lens,com.microsoft.office.officelens,Microsoft Lens com.microsoft.office.officelens,utility,heldout_manual
+Speedtest Ookla,org.zwanoo.android.speedtest,Speedtest Ookla org.zwanoo.android.speedtest,utility,heldout_manual
+Truecaller,com.truecaller,Truecaller com.truecaller,utility,heldout_manual

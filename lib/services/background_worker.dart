@@ -1,9 +1,14 @@
+import 'dart:convert';
+import 'package:flutter/widgets.dart' show WidgetsFlutterBinding, visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:system_alert_window/system_alert_window.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
+import 'budget_rules_service.dart';
+import 'enforcement_snapshot_service.dart';
 import 'local_db_service.dart';
 import 'risk_prediction_service.dart';
+import 'usage_aggregation_service.dart';
 import '../models/burn_rate.dart';
 import '../models/category.dart';
 import '../theme/app_colors.dart';
@@ -84,34 +89,126 @@ Future<void> _runUsageSyncTask(Map<String, dynamic> inputData) async {
     // Non-fatal — burn rate will be zero
   }
 
-  // ── 3. Load stored category corrections to map packages → categories ──────
+  // ── 3. Load stored category corrections, content splits & allowlist rules ────
   final db = LocalDbService();
   final corrections = await db.getCorrections();
+  final dateStr = BudgetRulesService.dateKey(startOfDay);
 
-  // Build package → category map using corrections table.
-  // IMPORTANT: Uses category IDs (e.g. 'deep_work') not display names.
-  final Map<String, int> categoryMinutes = {
-    'deep_work': 0,
-    'social': 0,
-    'learning': 0,
-    'entertainment': 0,
-    'utility': 0,
-  };
+  SharedPreferences? prefs;
+  try {
+    WidgetsFlutterBinding.ensureInitialized();
+    prefs = await SharedPreferences.getInstance();
+  } catch (_) {}
 
+  final protectionEnabled = prefs?.getBool('protection_master_enabled') ?? true;
+  final contentAllowed =
+      protectionEnabled && !(prefs?.getBool('content_detection_paused') ?? false);
+  final rawSessions = contentAllowed
+      ? await db.getContentSessionsForDate(dateStr)
+      : const <Map<String, dynamic>>[];
+  final storedSessions = [
+    for (final r in rawSessions) StoredContentSession.fromDbRow(r),
+  ];
+
+  final nowMs = now.millisecondsSinceEpoch;
+  final excludedPkgs = <String>{};
+  try {
+    final allowedRules = await db.getAllowedApps();
+    for (final r in allowedRules) {
+      if (r.excludeFromBudget && r.isActiveAt(nowMs)) {
+        excludedPkgs.add(r.packageId);
+      }
+    }
+  } catch (_) {}
+
+  final appsByPackage = <String, AppMetadataInput>{};
   for (final stat in usageStats) {
     final packageId = stat['packageName'] as String? ?? '';
     final minutes = stat['durationMinutes'] as int? ?? 0;
-    if (minutes <= 0) continue;
+    if (packageId.isEmpty || minutes <= 0) continue;
 
-    final categoryId = corrections[packageId] ??
-        _packageHeuristic(packageId) ??
-        'utility'; // Default unrecognized apps to utility
-    categoryMinutes[categoryId] = (categoryMinutes[categoryId] ?? 0) + minutes;
+    final isCorrection = corrections.containsKey(packageId);
+    final heuristicCat = _packageHeuristic(packageId);
+    final categoryId = corrections[packageId] ?? heuristicCat ?? 'utility';
+    final source = isCorrection
+        ? 'user_correction'
+        : (heuristicCat != null ? 'heuristic' : 'default_utility');
+    final conf = isCorrection ? 1.0 : (heuristicCat != null ? 0.85 : 0.5);
+
+    appsByPackage[packageId] = AppMetadataInput(
+      packageId: packageId,
+      appName: stat['appName'] as String? ?? packageId,
+      totalMinutes: minutes,
+      defaultCategory: categoryId,
+      categorySource: source,
+      categoryConfidence: conf,
+      lastUsedAt: now,
+    );
   }
 
-  // ── 4. Persist to SQLite ───────────────────────────────────────────────────
-  final dateStr = startOfDay.toIso8601String().substring(0, 10);
+  final focusBonus = await db.getFocusMinutesForDate(dateStr);
+  final agg = UsageAggregationService.aggregateDay(
+    dateStr: dateStr,
+    appsByPackage: appsByPackage,
+    contentSessions: storedSessions,
+    focusMinutes: focusBonus,
+    excludedFromBudgetPackages: excludedPkgs,
+    contentDetectionEnabled: contentAllowed,
+  );
+  final pkgToCat = agg.packageCategories;
+  final categoryMinutes = <String, int>{
+    'deep_work': agg.categoryMinutesForBudget['deep_work'] ?? 0,
+    'social': agg.categoryMinutesForBudget['social'] ?? 0,
+    'learning': agg.categoryMinutesForBudget['learning'] ?? 0,
+    'entertainment': agg.categoryMinutesForBudget['entertainment'] ?? 0,
+    'utility': agg.categoryMinutesForBudget['utility'] ?? 0,
+  };
+
+  final appUsageRows = agg.flatEntries
+      .map((e) => {
+            LocalDbService.colPackageId: e.packageId,
+            LocalDbService.colAppName: e.appName,
+            LocalDbService.colCategory: e.categoryId,
+            LocalDbService.colCategorySource: e.isContentSplit
+                ? 'content_detection'
+                : (appsByPackage[e.packageId]?.categorySource ?? 'heuristic'),
+            LocalDbService.colConfidence: e.confidence ??
+                (appsByPackage[e.packageId]?.categoryConfidence ?? 0.5),
+            LocalDbService.colMinutesSpent: e.minutesSpent,
+            LocalDbService.colIsContentSplit: e.isContentSplit ? 1 : 0,
+            LocalDbService.colSplitSummary: e.splitSummary,
+            LocalDbService.colLastUsedAt: now.toIso8601String(),
+          })
+      .toList();
+
+  // ── 4. Persist daily & hourly usage to SQLite ──────────────────────────────
   await db.saveDailyUsage(dateStr, categoryMinutes);
+  try {
+    await db.saveDailyAppUsage(
+      dateStr,
+      appUsageRows,
+      replaceForDate: true,
+    );
+  } catch (_) {}
+
+  try {
+    final rawHourly = await channel.invokeListMethod<Map>('getHourlyAppUsage', {
+      'startTime': startOfDay.millisecondsSinceEpoch,
+      'endTime': now.millisecondsSinceEpoch,
+    });
+    if (rawHourly != null && rawHourly.isNotEmpty) {
+      final hourlyRows = <({int hour, String category, String packageId, int minutes})>[];
+      for (final item in rawHourly) {
+        final pkg = item['packageName'] as String? ?? '';
+        final hour = (item['hour'] as num?)?.toInt() ?? -1;
+        final mins = (item['minutes'] as num?)?.toInt() ?? 0;
+        if (pkg.isEmpty || hour < 0 || hour > 23 || mins <= 0) continue;
+        final cat = corrections[pkg] ?? _packageHeuristic(pkg) ?? 'utility';
+        hourlyRows.add((hour: hour, category: cat, packageId: pkg, minutes: mins));
+      }
+      await db.saveHourlyUsage(dateStr, hourlyRows);
+    }
+  } catch (_) {}
 
   // ── 5. Compute burn rate from hourly buckets ───────────────────────────────
   final currentHour = now.hour;
@@ -128,16 +225,42 @@ Future<void> _runUsageSyncTask(Map<String, dynamic> inputData) async {
     computedAt: now,
   );
 
-  // ── 6. Read category budgets passed from foreground ───────────────────────
-  // inputData['categoryBudgets'] is a List of {id, name, allocatedMinutes}
-  final budgetList = (inputData[_kCategoryBudgetsKey] as List?)
-          ?.cast<Map<String, dynamic>>() ??
-      _defaultBudgets();
+  // ── 6. Resolve effective category budgets (committed or draft) & sync snapshot ──
+  List<Map<String, dynamic>> budgetList = [];
+  try {
+    prefs ??= await SharedPreferences.getInstance();
+    final uid = prefs.getString(BudgetRulesService.kActiveBudgetUid);
+    final snap = await BudgetRulesService.loadSnapshot(
+      prefs,
+      now: now,
+      uid: (uid == null || uid.isEmpty) ? null : uid,
+    );
+    final effectiveMap = BudgetRulesService.effectiveAllocations(snap);
+    budgetList = BudgetRulesService.toWorkerBudgetList(effectiveMap);
 
-  // ── 7. Run EMA risk engine for each category ──────────────────────────────
+    // Push unified snapshot to SharedPreferences so native Accessibility &
+    // MonitorService stay current even while UI isolate is terminated.
+    await EnforcementSnapshotService.buildAndSyncSnapshot(
+      prefs: prefs,
+      db: db,
+      explicitSpentMinutes: categoryMinutes,
+      extraPackageCategories: pkgToCat,
+      extraPackageMinutes: agg.packageTotalMinutes,
+      now: now,
+      uid: (uid == null || uid.isEmpty) ? null : uid,
+      pushToNativeChannel: false,
+    );
+  } catch (_) {
+    // Fallback to JSON-encoded inputData if SharedPreferences is unavailable.
+  }
+  if (budgetList.isEmpty) {
+    final decodedBudgets = decodeCategoryBudgets(inputData[_kCategoryBudgetsKey]);
+    budgetList = decodedBudgets.isNotEmpty ? decodedBudgets : _defaultBudgets();
+  }
+
+  // ── 7. Run EMA risk engine for each category (for contextual coaching) ────
   final riskService = RiskPredictionService(db);
-  String? highestRiskSuggestion;
-  String highestRiskLevel = 'none';
+  final suggestionByCat = <String, String>{};
 
   for (final budgetData in budgetList) {
     final categoryId = budgetData['id'] as String? ?? '';
@@ -150,7 +273,6 @@ Future<void> _runUsageSyncTask(Map<String, dynamic> inputData) async {
       colorValue: AppColors.categorySocial.toARGB32(),
       iconName: 'circle',
       allocatedMinutes: allocatedMinutes,
-      // Match by ID (the map keys are now IDs)
       spentMinutes: categoryMinutes[categoryId] ?? 0,
     );
 
@@ -159,78 +281,48 @@ Future<void> _runUsageSyncTask(Map<String, dynamic> inputData) async {
       burnRate: burnRate,
     );
 
-    if (prediction == null) continue;
-
-    // Keep track of the single most severe risk to notify about
-    final isHigher = _riskRank(prediction.riskLevel) >
-        _riskRank(highestRiskLevel);
-    if (isHigher) {
-      highestRiskLevel = prediction.riskLevel;
-      highestRiskSuggestion = prediction.suggestion;
+    final sug = prediction?.suggestion;
+    if (sug != null && sug.isNotEmpty) {
+      suggestionByCat[categoryId] = sug;
     }
   }
 
   await db.close();
 
-  // ── 8. Fire notification + overlay for Social/Entertainment overspend only ──
-  // Only "passive consumption" categories trigger nudge interruptions.
-  // Productive and utility categories are never interrupted.
-  const alertable = {'social', 'entertainment'};
-
-  if (highestRiskLevel != 'none' && highestRiskLevel != 'low') {
-    // Find the specific over-budget Social or Entertainment category
-    String? alertCategoryName;
-    String? alertCategoryId;
-    int alertOverspent = 0;
-
-    for (final budgetData in budgetList) {
-      final catId = budgetData['id'] as String? ?? '';
-      if (!alertable.contains(catId)) continue; // skip non-alertable categories
-      final allocated = budgetData['allocatedMinutes'] as int? ?? 0;
-      final spent = categoryMinutes[catId] ?? 0;
-      if (spent >= allocated && allocated > 0) {
-        alertCategoryName = budgetData['name'] as String? ?? catId;
-        alertCategoryId = catId;
-        alertOverspent = spent - allocated;
-        break;
-      }
+  // Self-heal foreground monitor service if enabled in prefs.
+  try {
+    final protEnabled = prefs?.getBool('protection_master_enabled') ?? true;
+    final monitorEnabled = prefs?.getBool('notif_fg_monitor_enabled') ?? true;
+    if (protEnabled && monitorEnabled) {
+      const alarmsChannel = MethodChannel('com.attentionlens/alarms');
+      await alarmsChannel.invokeMethod('startMonitorService');
     }
+  } catch (_) {}
 
-    // Only fire if a Social or Entertainment category is actually over budget
-    if (alertCategoryName != null) {
-      await _sendOverBudgetNotification(
-        categoryName: alertCategoryName,
-        categoryId: alertCategoryId ?? 'social',
-        overspentMinutes: alertOverspent,
-        suggestion: highestRiskSuggestion,
-      );
+  // ── 8. Backup overdrawn notifications based on actual budget exhaustion ───
+  final notificationsEnabled = prefs?.getBool('notif_master_enabled') ?? true;
+  final budgetAlertsOn = prefs?.getBool('notif_budget_alerts') ?? true;
+  if (!protectionEnabled || !notificationsEnabled || !budgetAlertsOn) return;
 
-      // Additionally show SystemAlertWindow overlay when permission is granted
-      try {
-        final overlayGranted = await SystemAlertWindow.checkPermissions(
-              prefMode: SystemWindowPrefMode.OVERLAY) ??
-            false;
-        if (overlayGranted) {
-          final msg = '🛑 $alertCategoryName budget exceeded! '
-              'You are ${alertOverspent}m over your limit.';
-          await SystemAlertWindow.showSystemWindow(
-            gravity: SystemWindowGravity.TOP,
-            height: 200,
-            prefMode: SystemWindowPrefMode.OVERLAY,
-            notificationTitle: '⚠️ $alertCategoryName Budget Exceeded',
-            notificationBody: msg.length > 120
-                ? '\${msg.substring(0, 117)}…'
-                : msg,
-          );
-          // Auto-dismiss after 30 seconds
-          await Future.delayed(const Duration(seconds: 30));
-          await SystemAlertWindow.closeSystemWindow(
-              prefMode: SystemWindowPrefMode.OVERLAY);
-        }
-      } catch (_) {
-        // Overlay failed (permission revoked or not supported) — ignore
-      }
-    }
+  for (final budgetData in budgetList) {
+    final catId = budgetData['id'] as String? ?? '';
+    final allocated = budgetData['allocatedMinutes'] as int? ?? 0;
+    final spent = categoryMinutes[catId] ?? 0;
+    final isOverdrawn = BudgetRulesService.isCategoryOverdrawn(
+      categoryId: catId,
+      spentMinutes: spent,
+      budgetMinutes: allocated,
+    );
+    if (!isOverdrawn) continue;
+
+    final catName = budgetData['name'] as String? ?? catId;
+    final overspent = (spent - allocated).clamp(0, 1440);
+    await _sendOverBudgetNotification(
+      categoryName: catName,
+      categoryId: catId,
+      overspentMinutes: overspent,
+      suggestion: suggestionByCat[catId],
+    );
   }
 }
 
@@ -286,19 +378,6 @@ Future<void> _sendOverBudgetNotification({
 
 // ── Small utilities ───────────────────────────────────────────────────────────
 
-int _riskRank(String level) {
-  switch (level) {
-    case 'high':
-      return 3;
-    case 'medium':
-      return 2;
-    case 'low':
-      return 1;
-    default:
-      return 0;
-  }
-}
-
 /// Minimal package-name heuristic — returns category IDs (not display names).
 String? _packageHeuristic(String packageId) {
   const prefixes = {
@@ -350,6 +429,28 @@ List<Map<String, dynamic>> _defaultBudgets() => [
   {'id': 'utility',       'name': 'Utility',        'allocatedMinutes': 45},
 ];
 
+/// Encodes [categoryBudgets] as a JSON string for Android WorkManager `Data`.
+@visibleForTesting
+String encodeCategoryBudgets(List<Map<String, dynamic>> categoryBudgets) =>
+    jsonEncode(categoryBudgets);
+
+/// Decodes `inputData['categoryBudgets']` from either a JSON string (v1.1+)
+/// or a legacy List, returning an empty list if null or malformed.
+@visibleForTesting
+List<Map<String, dynamic>> decodeCategoryBudgets(dynamic raw) {
+  if (raw == null) return const [];
+  try {
+    final decoded = raw is String ? jsonDecode(raw) : raw;
+    if (decoded is! List) return const [];
+    return decoded
+        .whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m))
+        .toList();
+  } catch (_) {
+    return const [];
+  }
+}
+
 // ── BackgroundWorker public API ────────────────────────────────────────────────
 
 /// Manages Workmanager registration and cancellation.
@@ -372,8 +473,11 @@ class BackgroundWorker {
   ///
   /// [categoryBudgets] — pass the user's current budgets so the background
   /// task knows each category's allocation without Riverpod.
+  /// Serialised via [jsonEncode] because Android WorkManager `inputData`
+  /// does not accept nested `List<Map<String, dynamic>>`.
   static Future<void> schedulePeriodicSync({
     List<Map<String, dynamic>> categoryBudgets = const [],
+    ExistingWorkPolicy existingWorkPolicy = ExistingWorkPolicy.keep,
   }) async {
     await Workmanager().registerPeriodicTask(
       _kUsageSyncTask,
@@ -391,10 +495,10 @@ class BackgroundWorker {
         networkType: NetworkType.not_required,
       ),
       inputData: {
-        _kCategoryBudgetsKey: categoryBudgets,
+        _kCategoryBudgetsKey: encodeCategoryBudgets(categoryBudgets),
       },
-      // KEEP_EXISTING: don't restart the timer if already scheduled.
-      existingWorkPolicy: ExistingWorkPolicy.keep,
+      // KEEP_EXISTING by default: don't restart the timer if already scheduled.
+      existingWorkPolicy: existingWorkPolicy,
     );
   }
 

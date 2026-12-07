@@ -51,7 +51,7 @@ dependencies:
   # ── On-Device AI Layer ──────────────────────────────────────────
 
   # Run TFLite models (app categorization)
-  tflite_flutter: ^0.11.0
+  tflite_flutter: ^0.12.1
 
   # Local SQLite database (30-day usage history + corrections)
   sqflite: ^2.3.3
@@ -98,6 +98,8 @@ flutter:
   uses-material-design: true
 
   assets:
+    # Curated ~1,150 global + Indian Android app category database
+    - assets/app_category_db.json
     # TFLite model for app auto-categorization (~1.5 MB)
     - assets/models/categorizer.tflite
     # Word vocabulary for tokenising app names
@@ -111,3 +113,21 @@ flutter:
     - assets/icons/Icon.svg
     # Launcher SVG (source for adaptive icon)
     - assets/images/launcher.svg
+    # Versioned content classification keywords & domain/app rules
+    - assets/content_keywords.json
+    - assets/domain_categories.json
+    - assets/content_rules.json
+    # Versioned default allowed essentials & OEM packages
+    - assets/allowed_defaults.json
+
+  fonts:
+    - family: SpaceGrotesk
+      fonts:
+        - asset: assets/fonts/SpaceGrotesk-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/SpaceGrotesk-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/SpaceGrotesk-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/SpaceGrotesk-Bold.ttf
+          weight: 700

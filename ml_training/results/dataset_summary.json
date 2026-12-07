@@ -1,0 +1,62 @@
+{
+  "sources": {
+    "google_playstore_csv": {
+      "url": "https://raw.githubusercontent.com/krishnaik06/playstore-Dataset/main/googleplaystore.csv",
+      "license": "GPL-3.0",
+      "mapped_rows": 8788,
+      "skipped_categories": {
+        "ART_AND_DESIGN": 64,
+        "BEAUTY": 53,
+        "EVENTS": 64,
+        "LIFESTYLE": 369,
+        "FAMILY_ambiguous": 7,
+        "PARENTING": 60,
+        "NEWS_AND_MAGAZINES": 254
+      }
+    },
+    "fdroid_index_json": {
+      "url": "https://f-droid.org/repo/index-v1.json",
+      "license": "F-Droid Open Index Metadata (AGPL/open repository data)",
+      "mapped_rows": 3553,
+      "skipped": {
+        "unmapped_category": 1014,
+        "multi_class_conflict": 490
+      }
+    },
+    "dart_seed_rows": 81,
+    "domain_india_global_rows": 92
+  },
+  "dedup_and_leakage_guard": {
+    "removed_test_overlap_rows": 27,
+    "unique_pool_rows_before_aug": 12419
+  },
+  "splits": {
+    "train_base_rows": 10556,
+    "train_augmented_rows": 11195,
+    "val_rows": 1863,
+    "test_heldout_rows": 200
+  },
+  "class_distribution": {
+    "train": {
+      "deep_work": 2200,
+      "social": 2200,
+      "learning": 2200,
+      "entertainment": 2275,
+      "utility": 2320
+    },
+    "val": {
+      "deep_work": 193,
+      "social": 141,
+      "learning": 209,
+      "entertainment": 599,
+      "utility": 721
+    },
+    "test_heldout": {
+      "deep_work": 40,
+      "social": 40,
+      "learning": 40,
+      "entertainment": 40,
+      "utility": 40
+    }
+  }
+}

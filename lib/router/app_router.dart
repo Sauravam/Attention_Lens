@@ -1,9 +1,12 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../providers/accessibility_provider.dart';
 import '../providers/auth_provider.dart';
+import '../providers/onboarding_provider.dart';
 import '../providers/permission_provider.dart';
 import '../screens/login/login_screen.dart';
+import '../screens/onboarding/accessibility_guard_screen.dart';
 import '../screens/onboarding/permission_screen.dart';
 import '../screens/onboarding/categorize_apps_screen.dart';
 import '../screens/dashboard/dashboard_screen.dart';
@@ -13,51 +16,101 @@ import '../screens/insights/insights_screen.dart';
 import '../screens/budget/budget_planner_screen.dart';
 import '../screens/settings/settings_screen.dart';
 import '../screens/settings/account_screen.dart';
+import '../screens/settings/allowed_apps_screen.dart';
 import '../screens/settings/notifications_screen.dart';
-import '../screens/settings/parental_controls_screen.dart';
+import '../screens/settings/permissions_protection_screen.dart';
 import '../screens/nudges/nudge_screen.dart';
 import 'app_shell.dart';
 
 // ── Route path constants (single source of truth) ──────────────────────────
 abstract final class AppRoutes {
-  static const login              = '/login';
-  static const permissionOnboard  = '/onboarding/permission';
-  static const categorizeOnboard  = '/onboarding/categorize-apps';
-  static const permissionCheck    = '/permission-check';
-  static const dashboard          = '/dashboard';
-  static const statement          = '/statement';
-  static const timer              = '/timer';
-  static const insights           = '/insights';
-  static const settings           = '/settings';
-  static const budgetEdit         = '/budget/edit';
-  static const account            = '/settings/account';
-  static const notifications      = '/settings/notifications';
-  static const parental           = '/settings/parental';
-  static const nudge              = '/nudge';
+  static const login                = '/login';
+  static const permissionOnboard    = '/onboarding/permission';
+  static const accessibilityOnboard = '/onboarding/accessibility';
+  static const categorizeOnboard    = '/onboarding/categorize-apps';
+  static const allowedAppsOnboard   = '/onboarding/allowed-apps';
+  static const permissionCheck      = '/permission-check';
+  static const dashboard            = '/dashboard';
+  static const statement            = '/statement';
+  static const timer                = '/timer';
+  static const insights             = '/insights';
+  static const settings             = '/settings';
+  static const budgetEdit           = '/budget/edit';
+  static const account              = '/settings/account';
+  static const allowedApps          = '/settings/allowed-apps';
+  static const notifications        = '/settings/notifications';
+  static const permissionsProtection = '/settings/permissions-protection';
+  static const nudge                = '/nudge';
+  static const nudgeHard            = '/nudge/hard';
 }
 
-/// Paths that are reachable without being signed in.
-const _publicRoutes = {AppRoutes.login};
+/// Pure, testable router redirect resolver enforcing onboarding order:
+/// Login -> Permission -> Accessibility Guard (Step 1 & 2) -> Categorize -> Dashboard.
+String? resolveRouterRedirect({
+  required String currentPath,
+  required bool isLoading,
+  required bool isSignedIn,
+  required bool usagePermGranted,
+  required OnboardingState onboarding,
+}) {
+  if (isLoading) return null;
 
-/// Paths that are part of onboarding or permission setup.
-/// These are allowed through even if usage permission is not yet granted.
-const _onboardingRoutes = {
-  AppRoutes.permissionOnboard,
-  AppRoutes.categorizeOnboard,
-  AppRoutes.permissionCheck,
-};
+  if (!isSignedIn) {
+    return currentPath == AppRoutes.login ? null : AppRoutes.login;
+  }
+
+  if (!usagePermGranted || !onboarding.permDone) {
+    return currentPath == AppRoutes.permissionOnboard
+        ? null
+        : AppRoutes.permissionOnboard;
+  }
+
+  if (!onboarding.accessibilityDone) {
+    return currentPath == AppRoutes.accessibilityOnboard
+        ? null
+        : AppRoutes.accessibilityOnboard;
+  }
+
+  if (!onboarding.categorizeDone) {
+    return currentPath == AppRoutes.categorizeOnboard
+        ? null
+        : AppRoutes.categorizeOnboard;
+  }
+
+  if (!onboarding.allowedAppsDone) {
+    return currentPath == AppRoutes.allowedAppsOnboard
+        ? null
+        : AppRoutes.allowedAppsOnboard;
+  }
+
+  // Signed in and fully onboarded: bounce out of login / onboarding routes.
+  if (currentPath == AppRoutes.login ||
+      currentPath == AppRoutes.permissionOnboard ||
+      currentPath == AppRoutes.accessibilityOnboard ||
+      currentPath == AppRoutes.categorizeOnboard ||
+      currentPath == AppRoutes.allowedAppsOnboard) {
+    return AppRoutes.dashboard;
+  }
+
+  return null;
+}
 
 /// A [ChangeNotifier] that bridges Riverpod providers to GoRouter's
-/// [refreshListenable]. Notifies GoRouter whenever auth state OR
-/// usage-permission state changes so the redirect guard re-evaluates.
+/// [refreshListenable]. Notifies GoRouter whenever auth state, usage-permission
+/// state, onboarding progress, or Accessibility Guard state changes.
 class _RouterNotifier extends ChangeNotifier {
   _RouterNotifier(this._ref) {
     _ref.listen<AsyncValue>(authStateProvider, (prev, next) {
       notifyListeners();
     });
-    // Also refresh when usage permission is granted/revoked
     _ref.listen<AsyncValue<bool>>(usagePermissionNotifierProvider,
         (prev, next) {
+      notifyListeners();
+    });
+    _ref.listen<OnboardingState>(onboardingProvider, (prev, next) {
+      notifyListeners();
+    });
+    _ref.listen<AsyncValue<bool>>(accessibilityEnabledProvider, (prev, next) {
       notifyListeners();
     });
   }
@@ -70,40 +123,24 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     initialLocation: AppRoutes.login,
 
-    // Refresh the router whenever auth state changes
+    // Refresh the router whenever auth, permission, or onboarding state changes.
     refreshListenable: notifier,
 
     // ── Global redirect guard ──────────────────────────────────────────────
     redirect: (context, state) {
       final authState = ref.read(authStateProvider);
       final permState = ref.read(usagePermissionNotifierProvider);
+      final onboarding = ref.read(onboardingProvider);
       final currentPath = state.matchedLocation;
 
-      // While Firebase or permission check is resolving — don’t redirect
-      if (authState.isLoading || permState.isLoading) return null;
-
-      final isSignedIn     = authState.value != null;
-      final isPublic       = _publicRoutes.contains(currentPath);
-      final isOnboard      = _onboardingRoutes.contains(currentPath);
-      final permGranted    = permState.valueOrNull ?? false;
-
-      // 1. Not signed in → always send to login
-      if (!isSignedIn) {
-        return isPublic ? null : AppRoutes.login;
-      }
-
-      // 2. Signed in, trying to visit /login → redirect to dashboard
-      if (isPublic) return AppRoutes.dashboard;
-
-      // 3. Signed in + onboarding/permission route → always allowed through
-      if (isOnboard) return null;
-
-      // 4. Signed in + usage permission NOT granted → redirect to permission screen
-      //    This fires on first install AND if the user later revokes the permission.
-      if (!permGranted) return AppRoutes.permissionOnboard;
-
-      // 5. All other cases — let GoRouter handle normally
-      return null;
+      return resolveRouterRedirect(
+        currentPath: currentPath,
+        isLoading:
+            authState.isLoading || permState.isLoading || onboarding.isLoading,
+        isSignedIn: authState.value != null,
+        usagePermGranted: permState.valueOrNull ?? false,
+        onboarding: onboarding,
+      );
     },
 
     routes: [
@@ -119,8 +156,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const PermissionScreen(),
       ),
       GoRoute(
+        path: AppRoutes.accessibilityOnboard,
+        builder: (context, state) => const AccessibilityGuardScreen(),
+      ),
+      GoRoute(
         path: AppRoutes.categorizeOnboard,
         builder: (context, state) => const CategorizeAppsScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.allowedAppsOnboard,
+        builder: (context, state) => const AllowedAppsScreen(isOnboarding: true),
       ),
 
       // ── Main app shell (bottom nav) ───────────────────────────────────────
@@ -139,8 +184,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: AppRoutes.timer,
-            pageBuilder: (context, state) =>
-                const NoTransitionPage(child: TimerScreen()),
+            pageBuilder: (context, state) {
+              final cat = state.uri.queryParameters['category'];
+              final minStr = state.uri.queryParameters['minutes'];
+              final mins = minStr != null ? int.tryParse(minStr) : null;
+              return NoTransitionPage(
+                child: TimerScreen(
+                  initialCategory: cat,
+                  initialMinutes: mins,
+                ),
+              );
+            },
           ),
           GoRoute(
             path: AppRoutes.insights,
@@ -165,25 +219,61 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const AccountScreen(),
       ),
       GoRoute(
-        path: AppRoutes.notifications,
-        builder: (context, state) => const NotificationsScreen(),
+        path: AppRoutes.allowedApps,
+        builder: (context, state) => const AllowedAppsScreen(isOnboarding: false),
       ),
       GoRoute(
-        path: AppRoutes.parental,
-        builder: (context, state) => const ParentalControlsScreen(),
+        path: AppRoutes.notifications,
+        builder: (context, state) => const NotificationsScreen(),
       ),
       GoRoute(
         path: AppRoutes.nudge,
         builder: (context, state) {
           final severity =
               state.uri.queryParameters['severity'] ?? 'soft';
-          return NudgeScreen(severity: severity);
+          final categoryId = state.uri.queryParameters['category'];
+          final overspendStr = state.uri.queryParameters['overspend'];
+          final overspend = overspendStr != null
+              ? int.tryParse(overspendStr)
+              : null;
+          final pkg = state.uri.queryParameters['package'];
+          final appName = state.uri.queryParameters['appName'];
+          return NudgeScreen(
+            severity: severity,
+            categoryId: categoryId,
+            overspendMinutes: overspend,
+            packageId: pkg,
+            appName: appName,
+          );
         },
       ),
-      // Standalone permission re-check (reachable any time after onboarding)
+      GoRoute(
+        path: AppRoutes.nudgeHard,
+        builder: (context, state) {
+          final categoryId = state.uri.queryParameters['category'];
+          final overspendStr = state.uri.queryParameters['overspend'];
+          final overspend = overspendStr != null
+              ? int.tryParse(overspendStr)
+              : null;
+          final pkg = state.uri.queryParameters['package'];
+          final appName = state.uri.queryParameters['appName'];
+          return NudgeScreen(
+            severity: 'hard',
+            categoryId: categoryId,
+            overspendMinutes: overspend,
+            packageId: pkg,
+            appName: appName,
+          );
+        },
+      ),
+      // Standalone Permissions & Protection hub (reachable from Settings & Dashboard)
+      GoRoute(
+        path: AppRoutes.permissionsProtection,
+        builder: (context, state) => const PermissionsProtectionScreen(),
+      ),
       GoRoute(
         path: AppRoutes.permissionCheck,
-        builder: (context, state) => const PermissionScreen(),
+        builder: (context, state) => const PermissionsProtectionScreen(),
       ),
     ],
   );

@@ -2,7 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:google_fonts/google_fonts.dart';
+import '../../theme/app_typography.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/neubrutalist_decorations.dart';
@@ -43,7 +43,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message, style: GoogleFonts.spaceGrotesk()),
+        content: Text(message, style: AppTypography.spaceGrotesk()),
         backgroundColor: AppColors.error,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -116,7 +116,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Reset email sent to $email',
-                style: GoogleFonts.spaceGrotesk()),
+                style: AppTypography.spaceGrotesk()),
             backgroundColor: AppColors.success,
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(
@@ -179,7 +179,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   const SizedBox(height: 12),
                   Text(
                     'Attention Lens',
-                    style: GoogleFonts.spaceGrotesk(
+                    style: AppTypography.spaceGrotesk(
                       fontSize: 28,
                       fontWeight: FontWeight.w900,
                       color: isLight ? AppColors.lightOnBackground : AppColors.darkOnBackground,
@@ -188,7 +188,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   const SizedBox(height: 6),
                   Text(
                     'SPEND YOUR TIME WISELY',
-                    style: GoogleFonts.spaceGrotesk(
+                    style: AppTypography.spaceGrotesk(
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
                       color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
@@ -206,7 +206,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       children: [
                         Text(
                           _isSignUp ? 'Create your budget' : 'Login to your budget',
-                          style: GoogleFonts.spaceGrotesk(
+                          style: AppTypography.spaceGrotesk(
                             fontSize: 22,
                             fontWeight: FontWeight.w700,
                             color: isLight ? AppColors.lightOnBackground : AppColors.darkOnBackground,
@@ -247,10 +247,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 onTap: _handleForgotPassword,
                                 child: Text(
                                   'FORGOT?',
-                                  style: GoogleFonts.spaceGrotesk(
+                                  style: AppTypography.spaceGrotesk(
                                     fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppColors.primary,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.accentText(brightness),
                                     decoration: TextDecoration.underline,
                                     letterSpacing: 0.8,
                                   ),
@@ -314,7 +314,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               padding: const EdgeInsets.symmetric(horizontal: 12),
                               child: Text(
                                 'OR',
-                                style: GoogleFonts.spaceGrotesk(
+                                style: AppTypography.spaceGrotesk(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w500,
                                   color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
@@ -346,7 +346,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     onTap: () => setState(() => _isSignUp = !_isSignUp),
                     child: RichText(
                       text: TextSpan(
-                        style: GoogleFonts.spaceGrotesk(
+                        style: AppTypography.spaceGrotesk(
                           fontSize: 14,
                           color: isLight ? AppColors.lightOnBackground : AppColors.darkOnBackground,
                         ),
@@ -387,7 +387,7 @@ class _FieldLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       text,
-      style: GoogleFonts.spaceGrotesk(
+      style: AppTypography.spaceGrotesk(
         fontSize: 12,
         fontWeight: FontWeight.w700,
         color: isLight ? AppColors.lightOnBackground : AppColors.darkOnBackground,
@@ -423,13 +423,13 @@ class _StyledTextField extends StatelessWidget {
         controller: controller,
         obscureText: obscure,
         keyboardType: keyboardType,
-        style: GoogleFonts.spaceGrotesk(
+        style: AppTypography.spaceGrotesk(
           fontSize: 14,
           color: isLight ? AppColors.lightOnBackground : AppColors.darkOnBackground,
         ),
         decoration: InputDecoration(
           hintText: hint,
-          hintStyle: GoogleFonts.spaceGrotesk(
+          hintStyle: AppTypography.spaceGrotesk(
             fontSize: 14,
             color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
           ),

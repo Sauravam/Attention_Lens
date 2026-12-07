@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import '../theme/app_typography.dart';
 import '../theme/app_colors.dart';
 
 /// Neubrutalist button variants.
@@ -42,6 +42,7 @@ class NeubrutalistButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final brightness = Theme.of(context).brightness;
     final isLight = brightness == Brightness.light;
+    final isDisabled = onPressed == null;
 
     Color bgColor;
     Color textColor;
@@ -62,6 +63,14 @@ class NeubrutalistButton extends StatelessWidget {
         borderColor = isLight ? AppColors.lightBorder : AppColors.darkBorder;
     }
 
+    if (isDisabled) {
+      bgColor = (isLight ? AppColors.lightBorder : AppColors.darkBorder)
+          .withValues(alpha: 0.22);
+      textColor = isLight ? AppColors.lightSubtext : AppColors.darkSubtext;
+      borderColor = (isLight ? AppColors.lightBorder : AppColors.darkBorder)
+          .withValues(alpha: 0.45);
+    }
+
     final child = Row(
       mainAxisSize: fullWidth ? MainAxisSize.max : MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
@@ -70,13 +79,17 @@ class NeubrutalistButton extends StatelessWidget {
           Icon(icon, color: textColor, size: 20),
           const SizedBox(width: 8),
         ],
-        Text(
-          label,
-          style: GoogleFonts.spaceGrotesk(
-            fontSize: 14,
-            fontWeight: FontWeight.w700,
-            color: textColor,
-            letterSpacing: 0.5,
+        Flexible(
+          child: Text(
+            label,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: AppTypography.spaceGrotesk(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: textColor,
+              letterSpacing: 0.5,
+            ),
           ),
         ),
       ],
@@ -86,17 +99,20 @@ class NeubrutalistButton extends StatelessWidget {
       onTap: onPressed,
       child: Container(
         width: fullWidth ? double.infinity : null,
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
         decoration: BoxDecoration(
           color: bgColor,
           border: Border.all(color: borderColor, width: 2),
           borderRadius: BorderRadius.circular(8),
-          boxShadow: [
-            BoxShadow(
-              color: (isLight ? AppColors.lightShadow : AppColors.darkShadow).withValues(alpha: 0.8),
-              offset: const Offset(4, 4),
-            ),
-          ],
+          boxShadow: isDisabled
+              ? const []
+              : [
+                  BoxShadow(
+                    color: (isLight ? AppColors.lightShadow : AppColors.darkShadow)
+                        .withValues(alpha: 0.8),
+                    offset: const Offset(4, 4),
+                  ),
+                ],
         ),
         child: child,
       ),

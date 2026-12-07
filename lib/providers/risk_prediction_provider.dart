@@ -31,8 +31,15 @@ final categoryRiskProvider = FutureProvider.family<RiskPrediction?, String>(
 
     final burnRate = ref.watch(burnRateProvider);
     final riskService = ref.watch(riskPredictionServiceProvider);
+    final unfinishedDw = _unfinishedMinutes(categories, 'deep_work');
+    final unfinishedLearn = _unfinishedMinutes(categories, 'learning');
 
-    return riskService.predict(category: category, burnRate: burnRate);
+    return riskService.predict(
+      category: category,
+      burnRate: burnRate,
+      unfinishedDeepWorkMinutes: unfinishedDw,
+      unfinishedLearningMinutes: unfinishedLearn,
+    );
   },
 );
 
@@ -44,6 +51,8 @@ final highestRiskProvider = FutureProvider<RiskPrediction?>((ref) async {
   final categories = ref.watch(categoriesProvider);
   final burnRate = ref.watch(burnRateProvider);
   final riskService = ref.watch(riskPredictionServiceProvider);
+  final unfinishedDw = _unfinishedMinutes(categories, 'deep_work');
+  final unfinishedLearn = _unfinishedMinutes(categories, 'learning');
 
   RiskPrediction? highest;
   int highestRank = 0;
@@ -52,6 +61,8 @@ final highestRiskProvider = FutureProvider<RiskPrediction?>((ref) async {
     final prediction = await riskService.predict(
       category: category,
       burnRate: burnRate,
+      unfinishedDeepWorkMinutes: unfinishedDw,
+      unfinishedLearningMinutes: unfinishedLearn,
     );
     if (prediction == null) continue;
 
@@ -63,6 +74,16 @@ final highestRiskProvider = FutureProvider<RiskPrediction?>((ref) async {
   }
   return highest;
 });
+
+int _unfinishedMinutes(List<Category> cats, String id) {
+  for (final c in cats) {
+    if (c.id == id) {
+      final rem = c.allocatedMinutes - c.spentMinutes;
+      return rem > 0 ? rem : 0;
+    }
+  }
+  return 0;
+}
 
 int _riskRank(String level) {
   switch (level) {

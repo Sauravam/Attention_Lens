@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Public Downloads directory for Android 9 (API <= 28) exports -->
+    <external-path
+        name="downloads"
+        path="Download/" />
+    <!-- App-specific external/internal files & cache fallback -->
+    <external-files-path
+        name="external_files"
+        path="." />
+    <files-path
+        name="internal_files"
+        path="." />
+    <cache-path
+        name="cache"
+        path="." />
+</paths>

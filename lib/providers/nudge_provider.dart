@@ -2,7 +2,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/nudge_event.dart';
 import '../models/notification_preferences.dart';
 import '../models/category.dart';
+import '../services/budget_rules_service.dart';
+import '../services/equivalent_activity_service.dart';
+import '../services/local_db_service.dart';
+import '../services/suggestion_engine.dart';
 import 'budget_provider.dart';
+import 'coaching_provider.dart';
+import 'notification_prefs_provider.dart';
+import 'risk_prediction_provider.dart';
+import 'usage_provider.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // NudgeState / NudgeNotifier — background + in-app nudge management
@@ -41,53 +49,123 @@ class NudgeState {
 
 class NudgeNotifier extends StateNotifier<NudgeState> {
   final Ref _ref;
-  NudgeNotifier(this._ref) : super(const NudgeState());
+  static const EquivalentActivityService _equiv = EquivalentActivityService();
 
-  void checkForNudges() {
+  NudgeNotifier(this._ref) : super(const NudgeState()) {
+    _loadHistory();
+  }
+
+  Future<void> _loadHistory() async {
+    try {
+      final db = _ref.read(localDbServiceProvider);
+      final prefs = _ref.read(notificationPrefsProvider);
+      final events = await db.getRecentNudgeEvents();
+      state = state.copyWith(recentNudges: events, preferences: prefs);
+    } catch (_) {}
+  }
+
+  Future<void> checkForNudges() async {
+    final prefs = _ref.read(notificationPrefsProvider);
+    if (!prefs.masterNudgesEnabled) return;
+
     final cats = _ref.read(categoriesProvider);
-    for (final cat in cats) {
-      if (cat.allocatedMinutes <= 0) continue;
-      final pct = cat.spentMinutes / cat.allocatedMinutes;
+    final warnFraction = (prefs.warningThresholdPercent.clamp(50, 100)) / 100.0;
 
-      if (pct >= 1.0 && state.preferences.budgetAlerts) {
+    for (final cat in cats) {
+      if (!BudgetRulesService.isOverdrawnEnforcedCategory(
+        cat.id,
+        cat.allocatedMinutes,
+      )) {
+        continue;
+      }
+      final overBudget = BudgetRulesService.isCategoryOverdrawn(
+        categoryId: cat.id,
+        spentMinutes: cat.spentMinutes,
+        budgetMinutes: cat.allocatedMinutes,
+      );
+
+      if (overBudget && prefs.budgetAlerts) {
         if (!state.hasPendingHard) {
+          final over = (cat.spentMinutes - cat.allocatedMinutes).clamp(0, 9999);
+          final risk = _ref.read(categoryRiskProvider(cat.id)).valueOrNull;
           final event = NudgeEvent(
             id: DateTime.now().millisecondsSinceEpoch.toString(),
             trigger: 'overspend',
             categoryId: cat.id,
-            overspendMinutes: cat.spentMinutes - cat.allocatedMinutes,
+            overspendMinutes: over,
             severity: 'hard',
-            equivalentActivity: _equivalentActivity(
-                cat.spentMinutes - cat.allocatedMinutes),
+            equivalentActivity: _equiv.forMinutes(over),
             deliveredAt: DateTime.now(),
+            riskLevel: risk?.riskLevel ?? 'high',
+            reasoningText: risk?.reasoning ??
+                'Overspent ${cat.name} budget by ${over}m today.',
+            suggestionId: risk?.suggestionId,
           );
+          await recordNudgeEvent(event);
           state = state.copyWith(
             hasPendingHard: true,
             pendingCategoryId: cat.id,
-            recentNudges: [event, ...state.recentNudges],
           );
         }
         return;
-      } else if (pct >= 0.8 && state.preferences.contextualNudges) {
+      } else if (cat.allocatedMinutes > 0 &&
+          (cat.spentMinutes / cat.allocatedMinutes) >= warnFraction &&
+          prefs.contextualNudges) {
         if (!state.hasPendingSoft) {
+          final pct = cat.spentMinutes / cat.allocatedMinutes;
+          final risk = _ref.read(categoryRiskProvider(cat.id)).valueOrNull;
           final event = NudgeEvent(
             id: DateTime.now().millisecondsSinceEpoch.toString(),
             trigger: 'near_limit',
             categoryId: cat.id,
-            overspendMinutes:
-                cat.spentMinutes - (cat.allocatedMinutes * 4 ~/ 5),
+            overspendMinutes: 0,
             severity: 'soft',
             deliveredAt: DateTime.now(),
+            riskLevel: risk?.riskLevel ?? 'medium',
+            reasoningText: risk?.reasoning ??
+                'Used ${(pct * 100).round()}% of ${cat.name} budget.',
+            suggestionId: risk?.suggestionId,
           );
+          await recordNudgeEvent(event);
           state = state.copyWith(
             hasPendingSoft: true,
             pendingCategoryId: cat.id,
-            recentNudges: [event, ...state.recentNudges],
           );
         }
         return;
       }
     }
+  }
+
+  Future<void> recordNudgeEvent(NudgeEvent event) async {
+    state = state.copyWith(recentNudges: [event, ...state.recentNudges]);
+    try {
+      await _ref.read(localDbServiceProvider).saveNudgeEvent(event);
+    } catch (_) {}
+  }
+
+  Future<void> recordNudgeAction(String eventId, String userAction, {
+    String? categoryId,
+    String? suggestionId,
+  }) async {
+    state = state.copyWith(
+      recentNudges: [
+        for (final e in state.recentNudges)
+          if (e.id == eventId) e.copyWith(userAction: userAction) else e,
+      ],
+    );
+    try {
+      await _ref
+          .read(localDbServiceProvider)
+          .updateNudgeEventAction(eventId, userAction);
+      if (categoryId != null && suggestionId != null) {
+        await _ref.read(suggestionEngineProvider).recordFeedback(
+              categoryId: categoryId,
+              suggestionId: suggestionId,
+              userAction: userAction,
+            );
+      }
+    } catch (_) {}
   }
 
   void dismissNudge() {
@@ -100,13 +178,7 @@ class NudgeNotifier extends StateNotifier<NudgeState> {
 
   void updatePreference(NotificationPreferences prefs) {
     state = state.copyWith(preferences: prefs);
-  }
-
-  String _equivalentActivity(int minutes) {
-    if (minutes >= 30) return 'Read 15 pages 📖';
-    if (minutes >= 15) return 'Walked 1km 🚶';
-    if (minutes >= 5) return 'Done 20 push-ups 💪';
-    return 'Taken 3 deep breaths 🧘';
+    _ref.read(notificationPrefsProvider.notifier).update(prefs);
   }
 }
 
@@ -114,50 +186,27 @@ final nudgeProvider =
     StateNotifierProvider<NudgeNotifier, NudgeState>((ref) => NudgeNotifier(ref));
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// In-App Budget Overrun Alert — shown as BudgetAlertOverlay in the foreground
+// In-App Budget Overrun Alert — powered by SuggestionEngine
 // ═══════════════════════════════════════════════════════════════════════════════
 
-/// Data for a single over-budget event passed to BudgetAlertOverlay.
 class OverBudgetAlert {
   final Category category;
   final int overspentMinutes;
   final String suggestion;
+  final String? suggestionId;
+  final String? packageId;
+  final String? appName;
 
   const OverBudgetAlert({
     required this.category,
     required this.overspentMinutes,
     required this.suggestion,
+    this.suggestionId,
+    this.packageId,
+    this.appName,
   });
 }
 
-/// Per-category AI suggestion shown inside BudgetAlertOverlay.
-String budgetOverrunSuggestion(String categoryId, String categoryName) {
-  return switch (categoryId) {
-    'social' =>
-      'Social time budget reached. Try a 10-min walk or journal entry — '
-          'stepping away helps you re-engage more intentionally later.',
-    'entertainment' =>
-      'Entertainment budget crossed! Consider switching to a podcast '
-          'while doing chores, or wind down with a book instead.',
-    'deep_work' =>
-      "Great focus session — but you've hit your Deep Work limit. "
-          'Take a proper break: stretch, hydrate, and let your brain consolidate.',
-    'learning' =>
-      "Strong learning day! You've hit your Learning limit. "
-          'Rest is when memory consolidates — give your brain time to absorb.',
-    'utility' =>
-      'Utility apps are eating more time than planned. Try batching '
-          'email, maps, and banking into one focused slot tomorrow.',
-    _ =>
-      "You've exceeded your $categoryName budget. Consider a 5-minute "
-          'break and re-evaluate how to spend your remaining attention today.',
-  };
-}
-
-// ── Session-level deduplication ───────────────────────────────────────────────
-
-/// Tracks which categoryIds have already shown an overlay this app session.
-/// Prevents repeated alerts on every _syncUsage() poll.
 class _AlertedNotifier extends StateNotifier<Set<String>> {
   _AlertedNotifier() : super({});
   void markAlerted(String id) => state = {...state, id};
@@ -169,60 +218,106 @@ final alertedCategoriesProvider =
   (ref) => _AlertedNotifier(),
 );
 
-// ── Over-budget detector ──────────────────────────────────────────────────────
+/// Single source of truth for limit-type categories covered by Budget Overdrawn
+/// nudges (delegated to [BudgetRulesService.overdrawnEnforcedCategories]).
+const _alertableCategories = BudgetRulesService.overdrawnEnforcedCategories;
 
-/// Categories that trigger the hard in-app overlay alert.
-/// Only Social and Entertainment are "passive spend" categories where
-/// an interruption nudge is appropriate. Productive and utility categories
-/// should never block the user with a pop-up.
-const _alertableCategories = {'social', 'entertainment'};
-
-/// Emits the first Social/Entertainment category that is >= 100% budget
-/// AND not yet alerted this session.
-/// Dashboard watches this and shows BudgetAlertOverlay on non-null value.
-final overBudgetAlertProvider = Provider<OverBudgetAlert?>((ref) {
+/// Emits the first enforced category whose budget is overdrawn (spent >= limit,
+/// including 0m budgets for Social/Entertainment and any budgeted Utility >= 100%)
+/// not yet alerted in-app, pulling a contextual suggestion.
+final overBudgetAlertProvider = FutureProvider<OverBudgetAlert?>((ref) async {
   final categories = ref.watch(categoriesProvider);
   final alerted = ref.watch(alertedCategoriesProvider);
+  final notifPrefs = ref.watch(notificationPrefsProvider);
+  if (!notifPrefs.protectionEnabled ||
+      !notifPrefs.masterNudgesEnabled ||
+      !notifPrefs.budgetAlerts) {
+    return null;
+  }
+  if (notifPrefs.isQuietTime(DateTime.now())) return null;
+
+  final agg = ref.watch(todayAggregatedUsageProvider).valueOrNull;
+  final engine = ref.watch(suggestionEngineProvider);
+  const equiv = EquivalentActivityService();
+
+  int unfinishedDw = 0;
+  int unfinishedLearn = 0;
+  for (final c in categories) {
+    if (c.id == 'deep_work') {
+      unfinishedDw = (c.allocatedMinutes - c.spentMinutes).clamp(0, 1440);
+    } else if (c.id == 'learning') {
+      unfinishedLearn = (c.allocatedMinutes - c.spentMinutes).clamp(0, 1440);
+    }
+  }
 
   for (final cat in categories) {
-    if (!_alertableCategories.contains(cat.id)) continue; // only social/entertainment
-    if (cat.allocatedMinutes <= 0) continue;
-    if (cat.spentMinutes >= cat.allocatedMinutes &&
-        !alerted.contains(cat.id)) {
+    if (!_alertableCategories.contains(cat.id)) continue;
+    final isOverdrawn = BudgetRulesService.isCategoryOverdrawn(
+      categoryId: cat.id,
+      spentMinutes: cat.spentMinutes,
+      budgetMinutes: cat.allocatedMinutes,
+    );
+    if (isOverdrawn && !alerted.contains(cat.id)) {
+      final over = (cat.spentMinutes - cat.allocatedMinutes).clamp(0, 9999);
+      final res = await engine.pickSuggestion(
+        SuggestionContext(
+          categoryId: cat.id,
+          riskLevel: 'high',
+          spentMinutes: cat.spentMinutes,
+          allocatedMinutes: cat.allocatedMinutes,
+          projectedMinutes: cat.spentMinutes,
+          unfinishedDeepWorkMinutes: unfinishedDw,
+          unfinishedLearningMinutes: unfinishedLearn,
+          now: DateTime.now(),
+          equivalentActivity: equiv.forMinutes(over),
+        ),
+      );
+      final topApp = agg?.topAppForCategory(cat.id);
       return OverBudgetAlert(
         category: cat,
-        overspentMinutes:
-            (cat.spentMinutes - cat.allocatedMinutes).clamp(0, 9999),
-        suggestion: budgetOverrunSuggestion(cat.id, cat.name),
+        overspentMinutes: over,
+        suggestion: res.message,
+        suggestionId: res.suggestionId,
+        packageId: topApp?.packageId,
+        appName: topApp?.appName,
       );
     }
   }
   return null;
 });
 
-/// Emits the first Social/Entertainment category at 80–99% budget
-/// (soft nudge — SnackBar only, not an overlay).
+/// Emits the first enforced category at warningThreshold%–99% budget.
 final approachingLimitProvider = Provider<Category?>((ref) {
   final categories = ref.watch(categoriesProvider);
   final alerted = ref.watch(alertedCategoriesProvider);
+  final notifPrefs = ref.watch(notificationPrefsProvider);
+  if (!notifPrefs.masterNudgesEnabled || !notifPrefs.contextualNudges) {
+    return null;
+  }
+  if (notifPrefs.isQuietTime(DateTime.now())) return null;
+  final threshold =
+      (notifPrefs.warningThresholdPercent.clamp(50, 100)) / 100.0;
 
   for (final cat in categories) {
-    if (!_alertableCategories.contains(cat.id)) continue; // only social/entertainment
+    if (!BudgetRulesService.isOverdrawnEnforcedCategory(
+      cat.id,
+      cat.allocatedMinutes,
+    )) {
+      continue;
+    }
     if (cat.allocatedMinutes <= 0) continue;
     final pct = cat.spentMinutes / cat.allocatedMinutes;
-    if (pct >= 0.8 && pct < 1.0 && !alerted.contains('soft_${cat.id}')) {
+    if (pct >= threshold && pct < 1.0 && !alerted.contains('soft_${cat.id}')) {
       return cat;
     }
   }
   return null;
 });
 
-/// Mark a hard-alert category as shown so it won't repeat this session.
 void markCategoryAlerted(WidgetRef ref, String categoryId) {
   ref.read(alertedCategoriesProvider.notifier).markAlerted(categoryId);
 }
 
-/// Mark a soft (80%) alert as shown.
 void markSoftAlerted(WidgetRef ref, String categoryId) {
   ref.read(alertedCategoriesProvider.notifier).markAlerted('soft_$categoryId');
 }

@@ -1,0 +1,95 @@
+{
+  "total_unique_tokens_in_train": 11070,
+  "tokens_with_freq_ge_min": 5767,
+  "min_freq": 2,
+  "max_vocab_size": 6000,
+  "final_vocab_size": 5771,
+  "special_tokens": {
+    "[PAD]": 0,
+    "[UNK]": 1,
+    "[CLS]": 2,
+    "[SEP]": 3
+  },
+  "top_20_tokens": [
+    [
+      "&",
+      469
+    ],
+    [
+      "github",
+      311
+    ],
+    [
+      "chat",
+      266
+    ],
+    [
+      "video",
+      183
+    ],
+    [
+      "dating",
+      180
+    ],
+    [
+      "google",
+      145
+    ],
+    [
+      "dev",
+      128
+    ],
+    [
+      "live",
+      111
+    ],
+    [
+      "learn",
+      109
+    ],
+    [
+      "browser",
+      104
+    ],
+    [
+      "schedule",
+      104
+    ],
+    [
+      "game",
+      103
+    ],
+    [
+      "notes",
+      99
+    ],
+    [
+      "phone",
+      93
+    ],
+    [
+      "manager",
+      90
+    ],
+    [
+      "calendar",
+      87
+    ],
+    [
+      "editor",
+      87
+    ],
+    [
+      "call",
+      86
+    ],
+    [
+      "messenger",
+      84
+    ],
+    [
+      "tracker",
+      80
+    ]
+  ]
+}

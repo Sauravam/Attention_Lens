@@ -32,7 +32,9 @@ android {
         release {
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
-            // ProGuard / R8 keep rules — required for TFLite GPU delegate
+            isMinifyEnabled = true
+            isShrinkResources = true
+            // ProGuard / R8 keep rules — required for TFLite, Firebase, SQLite, WorkManager
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -54,4 +56,6 @@ flutter {
 dependencies {
     // Required for flutter_local_notifications core library desugaring
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:1.2.2")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20180813")
 }

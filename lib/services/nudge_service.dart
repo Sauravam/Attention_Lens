@@ -1,26 +1,30 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import '../models/notification_preferences.dart';
 import '../models/nudge_event.dart';
 
 /// Handles delivery of nudge notifications via flutter_local_notifications.
 ///
-/// Hard nudges → high-importance channel with full-screen intent.
-/// Soft nudges → default-importance channel, no interruption.
+/// Honors [NotificationPreferences] (master toggle, budgetAlerts, quiet hours).
 class NudgeService {
   final FlutterLocalNotificationsPlugin _notifications;
 
   static const _hardChannelId = 'attention_hard_nudge';
   static const _softChannelId = 'attention_soft_nudge';
+  static const _timerChannelId = 'nudge_channel';
 
   NudgeService({FlutterLocalNotificationsPlugin? plugin})
       : _notifications = plugin ?? FlutterLocalNotificationsPlugin();
 
-  /// Initialize notification channels (call once at app start).
-  Future<void> initialize() async {
+  Future<void> initialize({
+    void Function(NotificationResponse)? onNotificationTap,
+  }) async {
     const android = AndroidInitializationSettings('@mipmap/ic_launcher');
     const settings = InitializationSettings(android: android);
-    await _notifications.initialize(settings);
+    await _notifications.initialize(
+      settings,
+      onDidReceiveNotificationResponse: onNotificationTap,
+    );
 
-    // Create channels
     const hardChannel = AndroidNotificationChannel(
       _hardChannelId,
       'Budget Overdrawn',
@@ -33,17 +37,38 @@ class NudgeService {
       description: 'Gentle reminders when nearing your budget.',
       importance: Importance.defaultImportance,
     );
+    const timerChannel = AndroidNotificationChannel(
+      _timerChannelId,
+      'Focus & Nudge Alerts',
+      description: 'Focus timer completion and attention nudges.',
+      importance: Importance.high,
+    );
 
     final androidPlugin =
         _notifications.resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>();
     await androidPlugin?.createNotificationChannel(hardChannel);
     await androidPlugin?.createNotificationChannel(softChannel);
+    await androidPlugin?.createNotificationChannel(timerChannel);
   }
 
-  /// Deliver a nudge notification for a [NudgeEvent].
-  Future<void> deliverNudge(NudgeEvent event) async {
+  /// Deliver a nudge notification for [event], respecting [prefs].
+  Future<void> deliverNudge(
+    NudgeEvent event, {
+    NotificationPreferences prefs = const NotificationPreferences(),
+    String? suggestion,
+    DateTime? now,
+  }) async {
+    if (!prefs.masterNudgesEnabled) return;
+    if (prefs.isQuietTime(now ?? DateTime.now())) return;
     final isHard = event.severity == 'hard';
+    if (isHard && !prefs.budgetAlerts) return;
+    if (!isHard && !prefs.contextualNudges) return;
+
+    final body = isHard
+        ? 'You\'ve overspent ${event.overspendMinutes}m. ${suggestion ?? event.equivalentActivity ?? ""}'
+        : (suggestion ?? 'You\'re close to your limit. Time to pivot?');
+
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
         isHard ? _hardChannelId : _softChannelId,
@@ -54,14 +79,11 @@ class NudgeService {
         importance: isHard ? Importance.high : Importance.defaultImportance,
         priority: isHard ? Priority.high : Priority.defaultPriority,
         icon: '@mipmap/ic_launcher',
+        styleInformation: BigTextStyleInformation(body),
       ),
     );
 
     final title = isHard ? '⚠️ Budget Overdrawn' : '🔔 Approaching Limit';
-    final body = isHard
-        ? 'You\'ve overspent ${event.overspendMinutes}m. ${event.equivalentActivity ?? ""}'
-        : 'You\'re close to your limit. Time to pivot?';
-
     await _notifications.show(
       event.id.hashCode,
       title,
@@ -70,7 +92,6 @@ class NudgeService {
     );
   }
 
-  /// Cancel all pending nudge notifications.
   Future<void> cancelAll() async {
     await _notifications.cancelAll();
   }

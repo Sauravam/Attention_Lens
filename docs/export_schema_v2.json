@@ -1,0 +1,384 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://attentionlens.local/schemas/export-v2.0.0.json",
+  "title": "Attention Lens Local-AI Export Schema v2.0.0",
+  "description": "Self-describing, chronological, privacy-preserving on-device digital wellbeing telemetry schema for local LLM analysis and backup restore.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "meta",
+    "ai_readme",
+    "taxonomy",
+    "user_settings",
+    "daily_summary",
+    "hourly_usage",
+    "app_usage",
+    "content_sessions",
+    "focus_sessions",
+    "nudge_events",
+    "risk_predictions",
+    "ema_baselines",
+    "habit_windows",
+    "category_corrections",
+    "suggestion_history",
+    "allowed_apps",
+    "protection_events",
+    "derived_insights"
+  ],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "exported_at",
+        "app_version",
+        "device",
+        "timezone",
+        "timezone_offset_minutes",
+        "locale",
+        "export_mode",
+        "includes_account_info",
+        "account_info",
+        "date_range",
+        "record_counts"
+      ],
+      "properties": {
+        "schema_version": { "type": "string", "pattern": "^2\\.\\d+\\.\\d+$" },
+        "exported_at": { "type": "string", "format": "date-time" },
+        "app_version": { "type": "string" },
+        "device": {
+          "type": "object",
+          "required": ["model", "android_version"],
+          "properties": {
+            "model": { "type": "string" },
+            "android_version": { "type": "string" }
+          }
+        },
+        "timezone": { "type": "string" },
+        "timezone_offset_minutes": { "type": "integer" },
+        "locale": { "type": "string" },
+        "export_mode": { "type": "string", "enum": ["compact", "full"] },
+        "includes_account_info": { "type": "boolean" },
+        "account_info": {
+          "type": "object",
+          "properties": {
+            "uid": { "type": "string" },
+            "email": { "type": "string" },
+            "display_name": { "type": "string" }
+          }
+        },
+        "date_range": {
+          "type": "object",
+          "required": ["mode", "first_day", "last_day"],
+          "properties": {
+            "mode": { "type": "string", "enum": ["7d", "30d", "all"] },
+            "first_day": { "type": "string" },
+            "last_day": { "type": "string" }
+          }
+        },
+        "record_counts": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "ai_readme": { "type": "string", "minLength": 40 },
+    "taxonomy": {
+      "type": "object",
+      "required": ["categories", "nudge_triggers", "classification_tiers"],
+      "properties": {
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "category_id",
+              "category_name",
+              "category_type",
+              "alertable",
+              "min_budget_minutes",
+              "max_budget_minutes",
+              "default_budget_minutes",
+              "meaning"
+            ],
+            "properties": {
+              "category_id": { "type": "string" },
+              "category_name": { "type": "string" },
+              "category_type": { "type": "string", "enum": ["goal_type", "limit_type"] },
+              "alertable": { "type": "boolean" },
+              "min_budget_minutes": { "type": "integer", "minimum": 0 },
+              "max_budget_minutes": { "type": "integer", "minimum": 1 },
+              "default_budget_minutes": { "type": "integer", "minimum": 0 },
+              "meaning": { "type": "string" }
+            }
+          }
+        },
+        "nudge_triggers": { "type": "array", "items": { "type": "string" } },
+        "classification_tiers": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "user_settings": {
+      "type": "object",
+      "required": [
+        "committed_budgets_minutes",
+        "draft_budgets_minutes",
+        "budgets_by_day_type",
+        "budget_committed_today",
+        "committed_for_date",
+        "tomorrow_precommit",
+        "weekend_mode_enabled",
+        "notification_preferences",
+        "quiet_hours",
+        "content_detection_enabled",
+        "protections",
+        "theme_mode"
+      ]
+    },
+    "daily_summary": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "date",
+          "day_of_week_number",
+          "day_of_week_name",
+          "is_weekend",
+          "is_outlier",
+          "budget_committed",
+          "total_screen_minutes",
+          "total_budget_minutes",
+          "budgets_exceeded",
+          "deep_work_completion_percent",
+          "learning_completion_percent",
+          "categories"
+        ]
+      }
+    },
+    "hourly_usage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "date",
+          "hour_of_day",
+          "category_id",
+          "category_name",
+          "package_id",
+          "app_label",
+          "minutes_spent"
+        ]
+      }
+    },
+    "app_usage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "date",
+          "package_id",
+          "app_label",
+          "assigned_category_id",
+          "assigned_category_name",
+          "category_source",
+          "confidence_score",
+          "minutes_spent",
+          "is_content_split",
+          "content_splits"
+        ],
+        "properties": {
+          "content_type": { "type": "string" },
+          "confidence_score": { "type": "number" }
+        }
+      }
+    },
+    "content_sessions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "date",
+          "package_id",
+          "source",
+          "domain",
+          "category_id",
+          "category_name",
+          "start_timestamp_iso",
+          "end_timestamp_iso",
+          "duration_minutes",
+          "confidence_score"
+        ],
+        "properties": {
+          "content_type": { "type": "string" },
+          "confidence_score": { "type": "number" }
+        }
+      }
+    },
+    "focus_sessions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "date",
+          "start_timestamp_iso",
+          "end_timestamp_iso",
+          "planned_minutes",
+          "actual_minutes",
+          "completed",
+          "category_id",
+          "category_name",
+          "counted_toward_category_id",
+          "counted_toward_category_name"
+        ]
+      }
+    },
+    "nudge_events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "date",
+          "timestamp_iso",
+          "type",
+          "severity",
+          "category_id",
+          "category_name",
+          "overspend_minutes",
+          "risk_level",
+          "reasoning_text",
+          "suggestion_id",
+          "user_action"
+        ],
+        "properties": {
+          "package_id": { "type": "string" },
+          "duration_seconds": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "risk_predictions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "date",
+          "timestamp_iso",
+          "category_id",
+          "category_name",
+          "ema_baseline_minutes",
+          "projected_total_minutes",
+          "budget_minutes",
+          "burn_rate_minutes_per_hour",
+          "risk_score",
+          "risk_level",
+          "cold_start_fallback_used"
+        ]
+      }
+    },
+    "ema_baselines": { "type": "object" },
+    "habit_windows": { "type": "array" },
+    "category_corrections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "correction_type",
+          "package_id",
+          "category_id",
+          "category_name",
+          "corrected_at_iso"
+        ]
+      }
+    },
+    "suggestion_history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "category_id",
+          "category_name",
+          "suggestion_id",
+          "suggestion_text",
+          "shown_at_iso",
+          "user_action"
+        ]
+      }
+    },
+    "allowed_apps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "package_id",
+          "app_label",
+          "category_id",
+          "category_name",
+          "mode",
+          "source",
+          "reason",
+          "exclude_from_budget",
+          "daily_allowance_minutes",
+          "focus_only",
+          "effective_from_iso",
+          "created_at_iso",
+          "updated_at_iso"
+        ],
+        "properties": {
+          "package_id": { "type": "string", "minLength": 1 },
+          "app_label": { "type": "string" },
+          "category_id": { "type": "string" },
+          "category_name": { "type": "string" },
+          "mode": { "type": "string", "enum": ["always", "focus_only", "daily_allowance"] },
+          "source": { "type": "string", "enum": ["system", "default", "preset", "suggested", "user"] },
+          "reason": { "type": "string" },
+          "exclude_from_budget": { "type": "boolean" },
+          "daily_allowance_minutes": { "type": ["integer", "null"], "minimum": 1 },
+          "focus_only": { "type": "boolean" },
+          "effective_from_iso": { "type": ["string", "null"] },
+          "created_at_iso": { "type": "string" },
+          "updated_at_iso": { "type": "string" }
+        }
+      }
+    },
+    "protection_events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "date",
+          "timestamp_iso",
+          "feature",
+          "from_state",
+          "to_state",
+          "source"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "date": { "type": "string" },
+          "timestamp_iso": { "type": "string" },
+          "feature": { "type": "string" },
+          "from_state": { "type": "string" },
+          "to_state": { "type": "string" },
+          "source": { "type": "string" },
+          "note": { "type": "string" }
+        }
+      }
+    },
+    "derived_insights": {
+      "type": "object",
+      "required": [
+        "weekly_averages_minutes",
+        "best_day",
+        "worst_day",
+        "peak_usage_hours",
+        "longest_budget_streaks",
+        "category_trends_7d",
+        "category_trends_30d",
+        "top_10_apps",
+        "productive_totals",
+        "most_overspent_categories"
+      ]
+    }
+  }
+}

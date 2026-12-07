@@ -1,0 +1,38 @@
+{
+  "tflite_path": "/home/saurav/Documents/Attention_Lens/assets/models/categorizer.tflite",
+  "tflite_size_bytes": 297400,
+  "tflite_size_kb": 290.43,
+  "input_shape": [
+    1,
+    16
+  ],
+  "input_dtype": "<class 'numpy.int32'>",
+  "output_shape": [
+    1,
+    5
+  ],
+  "output_dtype": "<class 'numpy.float32'>",
+  "tflite_ops": [
+    "ADD",
+    "CAST",
+    "CONCATENATION",
+    "CONV_2D",
+    "DELEGATE",
+    "DEQUANTIZE",
+    "DIV",
+    "EXPAND_DIMS",
+    "FULLY_CONNECTED",
+    "GATHER",
+    "LESS",
+    "NOT_EQUAL",
+    "REDUCE_MAX",
+    "RESHAPE",
+    "SELECT_V2",
+    "SOFTMAX",
+    "SUM"
+  ],
+  "has_select_tf_ops": false,
+  "mean_inference_ms_cpu": 0.0098,
+  "p95_inference_ms_cpu": 0.0199,
+  "golden_cases_count": 36
+}

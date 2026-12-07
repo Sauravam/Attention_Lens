@@ -13,6 +13,11 @@ allprojects {
 // consistent JVM target, preventing the Kotlin/Java JVM incompatibility error.
 subprojects {
     afterEvaluate {
+        // Align Android extension compileOptions with Java 17 / Kotlin JVM_17
+        extensions.findByType(com.android.build.gradle.BaseExtension::class.java)?.compileOptions {
+            sourceCompatibility = JavaVersion.VERSION_17
+            targetCompatibility = JavaVersion.VERSION_17
+        }
         // Align Kotlin JVM target with Java source/target compatibility
         tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().configureEach {
             compilerOptions {

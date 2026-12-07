@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import '../theme/app_typography.dart';
 import '../theme/app_colors.dart';
 
 /// 5-tab bottom navigation bar with a raised Timer FAB in the center.
@@ -34,44 +34,60 @@ class AppBottomNavBar extends StatelessWidget {
       child: SafeArea(
         child: SizedBox(
           height: 70,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              _NavItem(
-                icon: Icons.grid_view_rounded,
-                label: 'DASHBOARD',
-                isActive: currentIndex == 0,
-                inactiveColor: inactiveColor,
-                onTap: () => onTap(0),
-              ),
-              _NavItem(
-                icon: Icons.receipt_long_outlined,
-                label: 'STATEMENT',
-                isActive: currentIndex == 1,
-                inactiveColor: inactiveColor,
-                onTap: () => onTap(1),
-              ),
-              // Center Timer FAB
-              _TimerFab(
-                isActive: currentIndex == 2,
-                onTap: () => onTap(2),
-                brightness: brightness,
-              ),
-              _NavItem(
-                icon: Icons.show_chart,
-                label: 'INSIGHTS',
-                isActive: currentIndex == 3,
-                inactiveColor: inactiveColor,
-                onTap: () => onTap(3),
-              ),
-              _NavItem(
-                icon: Icons.settings_outlined,
-                label: 'SETTINGS',
-                isActive: currentIndex == 4,
-                inactiveColor: inactiveColor,
-                onTap: () => onTap(4),
-              ),
-            ],
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final narrow = constraints.maxWidth < 320;
+              return Row(
+                children: [
+                  Expanded(
+                    child: _NavItem(
+                      icon: Icons.grid_view_rounded,
+                      label: narrow ? 'HOME' : 'DASHBOARD',
+                      isActive: currentIndex == 0,
+                      inactiveColor: inactiveColor,
+                      compact: narrow,
+                      onTap: () => onTap(0),
+                    ),
+                  ),
+                  Expanded(
+                    child: _NavItem(
+                      icon: Icons.receipt_long_outlined,
+                      label: narrow ? 'LEDGER' : 'STATEMENT',
+                      isActive: currentIndex == 1,
+                      inactiveColor: inactiveColor,
+                      compact: narrow,
+                      onTap: () => onTap(1),
+                    ),
+                  ),
+                  _TimerFab(
+                    isActive: currentIndex == 2,
+                    onTap: () => onTap(2),
+                    brightness: brightness,
+                    compact: narrow,
+                  ),
+                  Expanded(
+                    child: _NavItem(
+                      icon: Icons.show_chart,
+                      label: 'INSIGHTS',
+                      isActive: currentIndex == 3,
+                      inactiveColor: inactiveColor,
+                      compact: narrow,
+                      onTap: () => onTap(3),
+                    ),
+                  ),
+                  Expanded(
+                    child: _NavItem(
+                      icon: Icons.settings_outlined,
+                      label: narrow ? 'CONFIG' : 'SETTINGS',
+                      isActive: currentIndex == 4,
+                      inactiveColor: inactiveColor,
+                      compact: narrow,
+                      onTap: () => onTap(4),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -84,6 +100,7 @@ class _NavItem extends StatelessWidget {
   final String label;
   final bool isActive;
   final Color inactiveColor;
+  final bool compact;
   final VoidCallback onTap;
 
   const _NavItem({
@@ -91,31 +108,47 @@ class _NavItem extends StatelessWidget {
     required this.label,
     required this.isActive,
     required this.inactiveColor,
+    this.compact = false,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final color = isActive ? AppColors.primary : inactiveColor;
+    final brightness = Theme.of(context).brightness;
+    final color = isActive ? AppColors.accentText(brightness) : inactiveColor;
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
-      child: SizedBox(
-        width: 64,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: color, size: 22),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: GoogleFonts.spaceGrotesk(
-                fontSize: 9,
-                fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              width: isActive ? 20 : 0,
+              height: 3,
+              margin: const EdgeInsets.only(bottom: 3),
+              decoration: BoxDecoration(
                 color: color,
-                letterSpacing: 0.5,
+                borderRadius: BorderRadius.circular(2),
               ),
-              overflow: TextOverflow.ellipsis,
+            ),
+            Icon(icon, color: color, size: compact ? 20 : 22),
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                style: AppTypography.spaceGrotesk(
+                  fontSize: compact ? 10 : 12,
+                  fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+                  color: color,
+                  letterSpacing: compact ? 0.1 : 0.3,
+                ),
+              ),
             ),
           ],
         ),
@@ -128,23 +161,26 @@ class _TimerFab extends StatelessWidget {
   final bool isActive;
   final VoidCallback onTap;
   final Brightness brightness;
+  final bool compact;
 
   const _TimerFab({
     required this.isActive,
     required this.onTap,
     required this.brightness,
+    this.compact = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final isLight = brightness == Brightness.light;
+    final size = compact ? 46.0 : 56.0;
     return GestureDetector(
       onTap: onTap,
       child: Transform.translate(
-        offset: const Offset(0, -14),
+        offset: Offset(0, compact ? -10 : -14),
         child: Container(
-          width: 56,
-          height: 56,
+          width: size,
+          height: size,
           decoration: BoxDecoration(
             color: isLight ? AppColors.lightOnBackground : AppColors.darkOnBackground,
             shape: BoxShape.circle,
@@ -163,7 +199,7 @@ class _TimerFab extends StatelessWidget {
           child: Icon(
             Icons.timer_outlined,
             color: isLight ? AppColors.lightSurface : AppColors.darkBackground,
-            size: 26,
+            size: compact ? 22 : 26,
           ),
         ),
       ),

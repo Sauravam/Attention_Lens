@@ -1,0 +1,641 @@
+{
+  "meta": {
+    "schema_version": "2.0.0",
+    "exported_at": "2026-12-02T18:30:00+05:30",
+    "app_version": "1.2.0",
+    "device": {
+      "model": "Pixel 8",
+      "android_version": "15"
+    },
+    "timezone": "Asia/Kolkata",
+    "timezone_offset_minutes": 330,
+    "locale": "en-US",
+    "export_mode": "full",
+    "includes_account_info": false,
+    "account_info": {},
+    "date_range": {
+      "mode": "7d",
+      "first_day": "2026-12-01",
+      "last_day": "2026-12-02"
+    },
+    "record_counts": {
+      "daily_summary_count": 2,
+      "hourly_usage_count": 3,
+      "app_usage_count": 3,
+      "content_sessions_count": 1,
+      "focus_sessions_count": 1,
+      "nudge_events_count": 1,
+      "risk_predictions_count": 1,
+      "habit_windows_count": 1,
+      "category_corrections_count": 1,
+      "suggestion_history_count": 1,
+      "allowed_apps_count": 2,
+      "protection_events_count": 0
+    }
+  },
+  "ai_readme": "This JSON file is a self-describing, on-device behavioral and screen-time telemetry export produced by Attention Lens (schema 2.0.0). All durations are integers in minutes unless explicitly named *_percent, *_hours, or *_minutes_per_hour. All timestamps use ISO-8601 format with the local timezone offset. Categories are asymmetric: deep_work and learning are productive goal-type targets (up to 600 minutes/day each; higher completion_percent is better), while social, entertainment, and utility are limit-type categories monitored for overspending (exceeding budget_minutes triggers soft/hard nudges and pre-exhaustion warnings only on social and entertainment).",
+  "taxonomy": {
+    "categories": [
+      {
+        "category_id": "deep_work",
+        "category_name": "Deep Work",
+        "category_type": "goal_type",
+        "alertable": false,
+        "min_budget_minutes": 5,
+        "max_budget_minutes": 600,
+        "default_budget_minutes": 120,
+        "meaning": "Goal-oriented focused work sessions, coding, writing, study IDEs, or productive tools."
+      },
+      {
+        "category_id": "social",
+        "category_name": "Social",
+        "category_type": "limit_type",
+        "alertable": true,
+        "min_budget_minutes": 5,
+        "max_budget_minutes": 240,
+        "default_budget_minutes": 60,
+        "meaning": "Limit-tracked messaging, social feeds, short-form reels, and community apps."
+      },
+      {
+        "category_id": "learning",
+        "category_name": "Learning",
+        "category_type": "goal_type",
+        "alertable": false,
+        "min_budget_minutes": 5,
+        "max_budget_minutes": 600,
+        "default_budget_minutes": 90,
+        "meaning": "Goal-oriented skill building, courses, documentation reading, and educational content."
+      },
+      {
+        "category_id": "entertainment",
+        "category_name": "Entertainment",
+        "category_type": "limit_type",
+        "alertable": true,
+        "min_budget_minutes": 5,
+        "max_budget_minutes": 240,
+        "default_budget_minutes": 45,
+        "meaning": "Limit-tracked video streaming, gaming, and leisure feeds."
+      },
+      {
+        "category_id": "utility",
+        "category_name": "Utility",
+        "category_type": "limit_type",
+        "alertable": false,
+        "min_budget_minutes": 5,
+        "max_budget_minutes": 240,
+        "default_budget_minutes": 45,
+        "meaning": "Neutral system utilities, tools, and uncategorised support apps."
+      }
+    ],
+    "nudge_triggers": [
+      "pre_exhaustion",
+      "near_limit",
+      "overspend",
+      "habit_window",
+      "coach",
+      "block_overlay_escape"
+    ],
+    "classification_tiers": [
+      "user_correction",
+      "tflite",
+      "heuristic",
+      "keyword",
+      "content_detection"
+    ]
+  },
+  "user_settings": {
+    "committed_budgets_minutes": {
+      "deep_work": 180,
+      "social": 60,
+      "learning": 90,
+      "entertainment": 45,
+      "utility": 45
+    },
+    "draft_budgets_minutes": {
+      "deep_work": 180,
+      "social": 60,
+      "learning": 90,
+      "entertainment": 45,
+      "utility": 45
+    },
+    "budgets_by_day_type": {
+      "weekday": {
+        "committed_budgets_minutes": {
+          "deep_work": 180,
+          "social": 60,
+          "learning": 90,
+          "entertainment": 45,
+          "utility": 45
+        },
+        "draft_budgets_minutes": {
+          "deep_work": 180,
+          "social": 60,
+          "learning": 90,
+          "entertainment": 45,
+          "utility": 45
+        }
+      },
+      "weekend": {
+        "weekend_mode_enabled": false,
+        "committed_budgets_minutes": {
+          "deep_work": 180,
+          "social": 60,
+          "learning": 90,
+          "entertainment": 45,
+          "utility": 45
+        },
+        "draft_budgets_minutes": {
+          "deep_work": 180,
+          "social": 60,
+          "learning": 90,
+          "entertainment": 45,
+          "utility": 45
+        }
+      }
+    },
+    "budget_committed_today": true,
+    "committed_for_date": "2026-12-02",
+    "tomorrow_precommit": {
+      "is_committed": false,
+      "target_date": "2026-12-03",
+      "weekend_mode_enabled": false,
+      "budgets_minutes": {
+        "deep_work": 180,
+        "social": 60,
+        "learning": 90,
+        "entertainment": 45,
+        "utility": 45
+      }
+    },
+    "weekend_mode_enabled": false,
+    "notification_preferences": {
+      "master_nudges_enabled": true,
+      "budget_alerts_enabled": true,
+      "contextual_nudges_enabled": true,
+      "weekly_summaries_enabled": true,
+      "critical_focus_overrides_enabled": false,
+      "habit_prevention_enabled": true,
+      "coach_enabled": true,
+      "foreground_monitor_enabled": true,
+      "warning_threshold_percent": 80
+    },
+    "quiet_hours": {
+      "enabled": true,
+      "start_time": "22:30",
+      "end_time": "07:00"
+    },
+    "content_detection_enabled": true,
+    "protections": {
+      "accessibility_guard_enabled": true,
+      "foreground_monitor_enabled": true
+    },
+    "theme_mode": "light"
+  },
+  "daily_summary": [
+    {
+      "date": "2026-12-01",
+      "day_of_week_number": 2,
+      "day_of_week_name": "Tuesday",
+      "is_weekend": false,
+      "is_outlier": false,
+      "budget_committed": true,
+      "total_screen_minutes": 295,
+      "total_budget_minutes": 420,
+      "focus_sessions_count": 0,
+      "focus_minutes_logged": 0,
+      "nudge_events_count": 0,
+      "deep_work_completion_percent": 66.7,
+      "learning_completion_percent": 55.6,
+      "budgets_exceeded": [
+        {
+          "category_id": "social",
+          "category_name": "Social"
+        }
+      ],
+      "categories": [
+        {
+          "category_id": "deep_work",
+          "category_name": "Deep Work",
+          "minutes_spent": 120,
+          "budget_minutes": 180,
+          "remaining_minutes": 60,
+          "overspend_minutes": 0,
+          "percent_of_budget": 66.7,
+          "budget_exceeded": false
+        },
+        {
+          "category_id": "social",
+          "category_name": "Social",
+          "minutes_spent": 75,
+          "budget_minutes": 60,
+          "remaining_minutes": 0,
+          "overspend_minutes": 15,
+          "percent_of_budget": 125.0,
+          "budget_exceeded": true
+        },
+        {
+          "category_id": "learning",
+          "category_name": "Learning",
+          "minutes_spent": 50,
+          "budget_minutes": 90,
+          "remaining_minutes": 40,
+          "overspend_minutes": 0,
+          "percent_of_budget": 55.6,
+          "budget_exceeded": false
+        },
+        {
+          "category_id": "entertainment",
+          "category_name": "Entertainment",
+          "minutes_spent": 30,
+          "budget_minutes": 45,
+          "remaining_minutes": 15,
+          "overspend_minutes": 0,
+          "percent_of_budget": 66.7,
+          "budget_exceeded": false
+        },
+        {
+          "category_id": "utility",
+          "category_name": "Utility",
+          "minutes_spent": 20,
+          "budget_minutes": 45,
+          "remaining_minutes": 25,
+          "overspend_minutes": 0,
+          "percent_of_budget": 44.4,
+          "budget_exceeded": false
+        }
+      ]
+    },
+    {
+      "date": "2026-12-02",
+      "day_of_week_number": 3,
+      "day_of_week_name": "Wednesday",
+      "is_weekend": false,
+      "is_outlier": false,
+      "budget_committed": true,
+      "total_screen_minutes": 265,
+      "total_budget_minutes": 420,
+      "focus_sessions_count": 1,
+      "focus_minutes_logged": 25,
+      "nudge_events_count": 1,
+      "deep_work_completion_percent": 83.3,
+      "learning_completion_percent": 66.7,
+      "budgets_exceeded": [],
+      "categories": [
+        {
+          "category_id": "deep_work",
+          "category_name": "Deep Work",
+          "minutes_spent": 150,
+          "budget_minutes": 180,
+          "remaining_minutes": 30,
+          "overspend_minutes": 0,
+          "percent_of_budget": 83.3,
+          "budget_exceeded": false
+        },
+        {
+          "category_id": "social",
+          "category_name": "Social",
+          "minutes_spent": 35,
+          "budget_minutes": 60,
+          "remaining_minutes": 25,
+          "overspend_minutes": 0,
+          "percent_of_budget": 58.3,
+          "budget_exceeded": false
+        },
+        {
+          "category_id": "learning",
+          "category_name": "Learning",
+          "minutes_spent": 60,
+          "budget_minutes": 90,
+          "remaining_minutes": 30,
+          "overspend_minutes": 0,
+          "percent_of_budget": 66.7,
+          "budget_exceeded": false
+        },
+        {
+          "category_id": "entertainment",
+          "category_name": "Entertainment",
+          "minutes_spent": 10,
+          "budget_minutes": 45,
+          "remaining_minutes": 35,
+          "overspend_minutes": 0,
+          "percent_of_budget": 22.2,
+          "budget_exceeded": false
+        },
+        {
+          "category_id": "utility",
+          "category_name": "Utility",
+          "minutes_spent": 10,
+          "budget_minutes": 45,
+          "remaining_minutes": 35,
+          "overspend_minutes": 0,
+          "percent_of_budget": 22.2,
+          "budget_exceeded": false
+        }
+      ]
+    }
+  ],
+  "hourly_usage": [
+    {
+      "date": "2026-12-01",
+      "hour_of_day": 21,
+      "category_id": "social",
+      "category_name": "Social",
+      "package_id": "com.instagram.android",
+      "app_label": "Instagram",
+      "minutes_spent": 35
+    },
+    {
+      "date": "2026-12-02",
+      "hour_of_day": 10,
+      "category_id": "deep_work",
+      "category_name": "Deep Work",
+      "package_id": "md.obsidian",
+      "app_label": "Obsidian",
+      "minutes_spent": 75
+    },
+    {
+      "date": "2026-12-02",
+      "hour_of_day": 21,
+      "category_id": "social",
+      "category_name": "Social",
+      "package_id": "com.instagram.android",
+      "app_label": "Instagram",
+      "minutes_spent": 20
+    }
+  ],
+  "app_usage": [
+    {
+      "date": "2026-12-01",
+      "package_id": "com.instagram.android",
+      "app_label": "Instagram",
+      "assigned_category_id": "social",
+      "assigned_category_name": "Social",
+      "category_source": "user_correction",
+      "confidence_score": 1.0,
+      "minutes_spent": 75,
+      "is_content_split": false,
+      "content_splits": [
+        {
+          "category_id": "social",
+          "category_name": "Social",
+          "minutes_spent": 75
+        }
+      ]
+    },
+    {
+      "date": "2026-12-02",
+      "package_id": "md.obsidian",
+      "app_label": "Obsidian",
+      "assigned_category_id": "deep_work",
+      "assigned_category_name": "Deep Work",
+      "category_source": "heuristic",
+      "confidence_score": 0.85,
+      "minutes_spent": 125,
+      "is_content_split": false,
+      "content_splits": [
+        {
+          "category_id": "deep_work",
+          "category_name": "Deep Work",
+          "minutes_spent": 125
+        }
+      ]
+    },
+    {
+      "date": "2026-12-02",
+      "package_id": "com.google.android.youtube",
+      "app_label": "YouTube · Learning",
+      "assigned_category_id": "learning",
+      "assigned_category_name": "Learning",
+      "category_source": "content_detection",
+      "confidence_score": 0.85,
+      "minutes_spent": 40,
+      "is_content_split": true,
+      "content_splits": [
+        {
+          "category_id": "learning",
+          "category_name": "Learning",
+          "minutes_spent": 40
+        }
+      ]
+    }
+  ],
+  "content_sessions": [
+    {
+      "date": "2026-12-02",
+      "package_id": "com.google.android.youtube",
+      "source": "youtube",
+      "domain": "",
+      "category_id": "learning",
+      "category_name": "Learning",
+      "start_timestamp_iso": "2026-12-02T14:00:00+05:30",
+      "end_timestamp_iso": "2026-12-02T14:40:00+05:30",
+      "duration_minutes": 40,
+      "confidence_score": 0.88
+    }
+  ],
+  "focus_sessions": [
+    {
+      "date": "2026-12-02",
+      "start_timestamp_iso": "2026-12-02T10:05:00+05:30",
+      "end_timestamp_iso": "2026-12-02T10:30:00+05:30",
+      "planned_minutes": 25,
+      "actual_minutes": 25,
+      "completed": true,
+      "category_id": "deep_work",
+      "category_name": "Deep Work",
+      "counted_toward_category_id": "deep_work",
+      "counted_toward_category_name": "Deep Work"
+    }
+  ],
+  "nudge_events": [
+    {
+      "id": "nudge_1764680400000",
+      "date": "2026-12-02",
+      "timestamp_iso": "2026-12-02T21:15:00+05:30",
+      "type": "near_limit",
+      "severity": "soft",
+      "category_id": "social",
+      "category_name": "Social",
+      "overspend_minutes": 0,
+      "risk_level": "medium",
+      "reasoning_text": "Evening Social usage typically peaks around 21:00.",
+      "suggestion_id": "social_med_02",
+      "equivalent_activity": "1 short walk",
+      "user_action": "pivoted"
+    }
+  ],
+  "risk_predictions": [
+    {
+      "id": "social_1764680300000",
+      "date": "2026-12-02",
+      "timestamp_iso": "2026-12-02T21:12:00+05:30",
+      "category_id": "social",
+      "category_name": "Social",
+      "ema_baseline_minutes": 68,
+      "projected_total_minutes": 72,
+      "budget_minutes": 60,
+      "burn_rate_minutes_per_hour": 18.5,
+      "risk_score": 1.15,
+      "risk_level": "medium",
+      "cold_start_fallback_used": false,
+      "reasoning_text": "Projected 72m vs 60m Social budget.",
+      "suggestion_id": "social_med_02",
+      "suggestion_text": "Switch to your remaining 30m of Deep Work or wrap up after 10 minutes."
+    }
+  ],
+  "ema_baselines": {
+    "deep_work": {
+      "category_id": "deep_work",
+      "category_name": "Deep Work",
+      "weekdays": {
+        "2": {
+          "day_of_week_number": 2,
+          "day_of_week_name": "Tuesday",
+          "ema_minutes": 120.0,
+          "sample_count": 1,
+          "last_updated_iso": "2026-12-01T00:00:00+05:30"
+        },
+        "3": {
+          "day_of_week_number": 3,
+          "day_of_week_name": "Wednesday",
+          "ema_minutes": 150.0,
+          "sample_count": 1,
+          "last_updated_iso": "2026-12-02T00:00:00+05:30"
+        }
+      }
+    }
+  },
+  "habit_windows": [
+    {
+      "category_id": "social",
+      "category_name": "Social",
+      "hour_window_start_hour": 21,
+      "hour_window_label": "21:00-22:00",
+      "days_matched_out_of_7": 2,
+      "avg_minutes_per_day": 27.5,
+      "top_apps": [
+        {
+          "package_id": "com.instagram.android",
+          "app_label": "Instagram",
+          "minutes_spent": 55
+        }
+      ]
+    }
+  ],
+  "category_corrections": [
+    {
+      "correction_type": "app_package",
+      "package_id": "com.instagram.android",
+      "category_id": "social",
+      "category_name": "Social",
+      "corrected_at_iso": "2026-12-01T09:15:00+05:30"
+    }
+  ],
+  "suggestion_history": [
+    {
+      "category_id": "social",
+      "category_name": "Social",
+      "suggestion_id": "social_med_02",
+      "suggestion_text": "Switch to your remaining 30m of Deep Work or wrap up after 10 minutes.",
+      "shown_at_iso": "2026-12-02T21:15:00+05:30",
+      "user_action": "pivoted"
+    }
+  ],
+  "allowed_apps": [
+    {
+      "package_id": "com.google.android.apps.maps",
+      "app_label": "Maps",
+      "category_id": "utility",
+      "category_name": "Utility",
+      "mode": "always",
+      "source": "system",
+      "reason": "Navigation & Maps",
+      "exclude_from_budget": false,
+      "daily_allowance_minutes": null,
+      "focus_only": false,
+      "effective_from_iso": null,
+      "created_at_iso": "2026-12-01T08:00:00+05:30",
+      "updated_at_iso": "2026-12-01T08:00:00+05:30"
+    },
+    {
+      "package_id": "md.obsidian",
+      "app_label": "Obsidian",
+      "category_id": "deep_work",
+      "category_name": "Deep Work",
+      "mode": "focus_only",
+      "source": "suggested",
+      "reason": "Used in Focus sessions · Deep Work",
+      "exclude_from_budget": false,
+      "daily_allowance_minutes": null,
+      "focus_only": true,
+      "effective_from_iso": null,
+      "created_at_iso": "2026-12-02T09:30:00+05:30",
+      "updated_at_iso": "2026-12-02T09:30:00+05:30"
+    }
+  ],
+  "protection_events": [],
+  "derived_insights": {
+    "weekly_averages_minutes": [
+      { "category_id": "deep_work", "category_name": "Deep Work", "avg_daily_minutes": 135.0 },
+      { "category_id": "social", "category_name": "Social", "avg_daily_minutes": 55.0 },
+      { "category_id": "learning", "category_name": "Learning", "avg_daily_minutes": 55.0 },
+      { "category_id": "entertainment", "category_name": "Entertainment", "avg_daily_minutes": 20.0 },
+      { "category_id": "utility", "category_name": "Utility", "avg_daily_minutes": 15.0 }
+    ],
+    "best_day": {
+      "date": "2026-12-02",
+      "total_screen_minutes": 265,
+      "deep_work_completion_percent": 83.3,
+      "learning_completion_percent": 66.7
+    },
+    "worst_day": {
+      "date": "2026-12-01",
+      "total_screen_minutes": 295,
+      "budgets_exceeded": [
+        { "category_id": "social", "category_name": "Social" }
+      ]
+    },
+    "peak_usage_hours": [
+      { "hour_of_day": 10, "hour_label": "10:00", "total_minutes": 75, "avg_minutes_per_day": 37.5 },
+      { "hour_of_day": 21, "hour_label": "21:00", "total_minutes": 55, "avg_minutes_per_day": 27.5 }
+    ],
+    "longest_budget_streaks": [
+      { "category_id": "social", "category_name": "Social", "longest_streak_days": 1 },
+      { "category_id": "entertainment", "category_name": "Entertainment", "longest_streak_days": 2 },
+      { "category_id": "utility", "category_name": "Utility", "longest_streak_days": 2 }
+    ],
+    "category_trends_7d": [
+      { "category_id": "deep_work", "category_name": "Deep Work", "direction": "up", "delta_percent": 25.0 },
+      { "category_id": "social", "category_name": "Social", "direction": "down", "delta_percent": -53.3 },
+      { "category_id": "learning", "category_name": "Learning", "direction": "up", "delta_percent": 20.0 },
+      { "category_id": "entertainment", "category_name": "Entertainment", "direction": "down", "delta_percent": -66.7 },
+      { "category_id": "utility", "category_name": "Utility", "direction": "down", "delta_percent": -50.0 }
+    ],
+    "category_trends_30d": [
+      { "category_id": "deep_work", "category_name": "Deep Work", "direction": "up", "delta_percent": 25.0 },
+      { "category_id": "social", "category_name": "Social", "direction": "down", "delta_percent": -53.3 },
+      { "category_id": "learning", "category_name": "Learning", "direction": "up", "delta_percent": 20.0 },
+      { "category_id": "entertainment", "category_name": "Entertainment", "direction": "down", "delta_percent": -66.7 },
+      { "category_id": "utility", "category_name": "Utility", "direction": "down", "delta_percent": -50.0 }
+    ],
+    "top_10_apps": [
+      { "package_id": "md.obsidian", "app_label": "Obsidian", "category_id": "deep_work", "category_name": "Deep Work", "total_minutes_spent": 125 },
+      { "package_id": "com.instagram.android", "app_label": "Instagram", "category_id": "social", "category_name": "Social", "total_minutes_spent": 75 },
+      { "package_id": "com.google.android.youtube", "app_label": "YouTube", "category_id": "learning", "category_name": "Learning", "total_minutes_spent": 40 }
+    ],
+    "productive_totals": {
+      "deep_work_total_minutes": 270,
+      "deep_work_target_minutes": 360,
+      "learning_total_minutes": 110,
+      "learning_target_minutes": 180,
+      "combined_productive_minutes": 380,
+      "combined_target_minutes": 540,
+      "combined_completion_percent": 70.4
+    },
+    "most_overspent_categories": [
+      { "category_id": "social", "category_name": "Social", "total_overspend_minutes": 15, "days_exceeded_count": 1 },
+      { "category_id": "entertainment", "category_name": "Entertainment", "total_overspend_minutes": 0, "days_exceeded_count": 0 },
+      { "category_id": "utility", "category_name": "Utility", "total_overspend_minutes": 0, "days_exceeded_count": 0 }
+    ]
+  }
+}

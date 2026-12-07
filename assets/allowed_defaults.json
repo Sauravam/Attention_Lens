@@ -1,0 +1,381 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-03",
+  "description": "Versioned on-device essentials & system defaults for Attention Lens Allowed Apps.",
+  "system_essentials": [
+    {
+      "group": "self",
+      "reason": "Attention Lens self-protection",
+      "packages": ["com.attentionlens.attention_lens"],
+      "patterns": []
+    },
+    {
+      "group": "dialer",
+      "reason": "Phone & in-call controls",
+      "packages": [
+        "com.google.android.dialer",
+        "com.android.dialer",
+        "com.samsung.android.dialer",
+        "com.samsung.android.incallui",
+        "com.android.incallui",
+        "com.android.server.telecom",
+        "com.android.phone",
+        "com.coloros.dialer",
+        "com.oplus.dialer",
+        "com.oneplus.dialer",
+        "com.vivo.dialer",
+        "com.iqoo.dialer",
+        "com.motorola.dialer",
+        "com.asus.dialer"
+      ],
+      "patterns": ["dialer", "incallui", "server\\.telecom"]
+    },
+    {
+      "group": "emergency",
+      "reason": "Emergency calling & SOS",
+      "packages": [
+        "com.android.emergency",
+        "com.google.android.apps.safetyhub",
+        "com.samsung.android.safetyassistance",
+        "com.oneplus.safety",
+        "com.motorola.safetyhub",
+        "in.cdac.erms",
+        "com.cdac.ervss",
+        "com.gov.ndma.sachet"
+      ],
+      "patterns": ["emergency", "safetyhub", "safetyassistance", "sos"]
+    },
+    {
+      "group": "system_os",
+      "reason": "Core Android system & launcher",
+      "packages": [
+        "android",
+        "com.android.systemui",
+        "com.android.settings",
+        "com.samsung.android.settings",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.samsung.android.permissioncontroller",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+        "com.android.intentresolver",
+        "com.android.documentsui",
+        "com.google.android.documentsui",
+        "com.android.launcher",
+        "com.android.launcher3",
+        "com.google.android.apps.nexuslauncher",
+        "com.sec.android.app.launcher",
+        "com.miui.home",
+        "com.mi.android.globallauncher",
+        "com.bbk.launcher2",
+        "com.vivo.launcher",
+        "com.oppo.launcher",
+        "com.oplus.launcher",
+        "com.oneplus.launcher",
+        "com.huawei.android.launcher",
+        "com.motorola.launcher3",
+        "com.teslacoilsw.launcher",
+        "app.lawnchair",
+        "bitpit.launcher",
+        "com.microsoft.launcher"
+      ],
+      "patterns": ["systemui", "permissioncontroller", "keyguard", "biometric", "autofill"]
+    },
+    {
+      "group": "ime",
+      "reason": "Keyboard & text input",
+      "packages": [
+        "com.google.android.inputmethod.latin",
+        "com.samsung.android.honeyboard",
+        "com.touchtype.swiftkey",
+        "org.dslul.openboard.inputmethod.latin",
+        "helium314.keyboard",
+        "rkr.simplekeyboard.inputmethod",
+        "com.iflytek.inputmethod"
+      ],
+      "patterns": ["inputmethod", "honeyboard", "swiftkey"]
+    },
+    {
+      "group": "contacts",
+      "reason": "Contacts & address book",
+      "packages": [
+        "com.google.android.contacts",
+        "com.android.contacts",
+        "com.samsung.android.app.contacts",
+        "com.samsung.android.contacts",
+        "com.miui.contacts",
+        "com.coloros.contacts",
+        "com.oplus.contacts",
+        "com.oneplus.contacts",
+        "com.vivo.contacts",
+        "com.motorola.contacts",
+        "com.simplemobiletools.contacts.pro",
+        "org.fossify.contacts"
+      ],
+      "patterns": ["\\.contacts$"]
+    },
+    {
+      "group": "sms",
+      "reason": "SMS & default messaging",
+      "packages": [
+        "com.google.android.apps.messaging",
+        "com.android.messaging",
+        "com.android.mms",
+        "com.samsung.android.messaging",
+        "com.miui.mms",
+        "com.coloros.mms",
+        "com.oplus.mms",
+        "com.oneplus.mms",
+        "com.vivo.message",
+        "com.motorola.messaging",
+        "com.moez.QKSMS",
+        "com.simplemobiletools.smsmessenger",
+        "org.fossify.messages"
+      ],
+      "patterns": ["\\.mms$"]
+    },
+    {
+      "group": "clock",
+      "reason": "Clock & alarms",
+      "packages": [
+        "com.google.android.deskclock",
+        "com.android.deskclock",
+        "com.sec.android.app.clockpackage",
+        "com.android.deskclock.miui",
+        "com.miui.clock",
+        "com.coloros.alarmclock",
+        "com.oplus.alarmclock",
+        "com.oneplus.deskclock",
+        "com.vivo.alarmclock",
+        "com.motorola.deskclock"
+      ],
+      "patterns": ["deskclock", "alarmclock", "clockpackage"]
+    },
+    {
+      "group": "camera",
+      "reason": "Camera & scanning",
+      "packages": [
+        "com.google.android.GoogleCamera",
+        "com.android.camera",
+        "com.android.camera2",
+        "com.sec.android.app.camera",
+        "com.miui.camera",
+        "com.oppo.camera",
+        "com.oplus.camera",
+        "com.oneplus.camera",
+        "com.android.camera.vivo",
+        "com.vivo.camera",
+        "com.motorola.camera3",
+        "com.motorola.camera2",
+        "net.sourceforge.opencamera"
+      ],
+      "patterns": ["\\.camera$"]
+    },
+    {
+      "group": "calculator",
+      "reason": "Calculator",
+      "packages": [
+        "com.google.android.calculator",
+        "com.android.calculator2",
+        "com.sec.android.app.popupcalculator",
+        "com.miui.calculator",
+        "com.coloros.calculator",
+        "com.oplus.calculator",
+        "com.oneplus.calculator",
+        "com.android.bbkcalculator",
+        "com.vivo.calculator",
+        "com.motorola.calculator"
+      ],
+      "patterns": ["calculator"]
+    },
+    {
+      "group": "navigation",
+      "reason": "Navigation & Maps",
+      "packages": [
+        "com.google.android.apps.maps",
+        "com.waze",
+        "net.osmand",
+        "net.osmand.plus",
+        "app.organicmaps",
+        "com.here.app.maps",
+        "com.mapmyindia.mmi",
+        "com.citymapper.app.release",
+        "com.moovit.android.moovit"
+      ],
+      "patterns": []
+    },
+    {
+      "group": "finance_upi",
+      "reason": "Payments (UPI & banking)",
+      "packages": [
+        "com.google.android.apps.nbu.paisa.user",
+        "com.google.android.apps.walletnfcrel",
+        "com.phonepe.app",
+        "com.phonepe.app.business",
+        "net.one97.paytm",
+        "in.org.npci.upiapp",
+        "com.dreamplug.androidapp",
+        "com.csam.icici.bank.imobile",
+        "com.sbi.lotusintouch",
+        "com.sbi.SBIFreedomPlus",
+        "com.axis.mobile",
+        "com.snapwork.hdfc",
+        "com.hdfcbank.payzapp",
+        "com.kotak.bank.mobile",
+        "com.kotak811mobilebankingapp.instep",
+        "com.freecharge.android",
+        "com.mobikwik_new",
+        "com.fss.pnbpsp",
+        "com.canarabank.mobility",
+        "com.unionbank.ecommerce.mobile.android",
+        "com.indusind.indie",
+        "com.baroda.mpassbook",
+        "com.jupiter.money",
+        "com.fi.money",
+        "com.naviapp",
+        "com.paypal.android.p2pmobile",
+        "com.venmo",
+        "com.wise.android",
+        "com.revolut.revolut",
+        "com.monzo.android",
+        "com.chase.sig.android",
+        "com.infonow.bofa",
+        "com.wf.wellsfargomobile"
+      ],
+      "patterns": ["upiapp", "imobile", "lotusintouch", "mobilebanking", "paisa\\.user"]
+    }
+  ],
+  "defaults": [
+    {
+      "need": "communication",
+      "reason": "Essential email & calls",
+      "packages": [
+        "com.google.android.gm",
+        "com.microsoft.office.outlook",
+        "ch.protonmail.android",
+        "com.fsck.k9",
+        "com.samsung.android.email.provider",
+        "com.google.android.apps.tachyon",
+        "us.zoom.videomeetings"
+      ],
+      "patterns": []
+    },
+    {
+      "need": "safety",
+      "reason": "Safety & device tools",
+      "packages": [
+        "com.google.android.apps.adm",
+        "com.google.android.apps.weather",
+        "com.accuweather.android",
+        "com.digilocker.android",
+        "in.gov.umang.negd.g2c",
+        "nic.goi.aarogyasetu"
+      ],
+      "patterns": []
+    },
+    {
+      "need": "navigation",
+      "reason": "Transit & commuting",
+      "packages": [
+        "com.ubercab",
+        "com.olacabs.customer",
+        "com.rapido.passenger",
+        "cris.org.in.prs.ima",
+        "com.whereismytrain.android",
+        "app.zophop"
+      ],
+      "patterns": []
+    },
+    {
+      "need": "finance_upi",
+      "reason": "Finance & expense tracking",
+      "packages": [
+        "com.zerodha.kite3",
+        "com.nextbillion.groww",
+        "com.Splitwise.SplitwiseMobile"
+      ],
+      "patterns": []
+    },
+    {
+      "need": "health",
+      "reason": "Health & wellness tracking",
+      "packages": [
+        "com.google.android.apps.healthdata",
+        "com.google.android.apps.fitness",
+        "com.sec.android.app.shealth",
+        "com.strava",
+        "com.medisafe.android.client",
+        "com.aranoah.healthkart.plus",
+        "com.practo.fabric"
+      ],
+      "patterns": []
+    },
+    {
+      "need": "utilities",
+      "reason": "Core productivity & security utilities",
+      "packages": [
+        "com.google.android.calendar",
+        "com.samsung.android.calendar",
+        "com.google.android.keep",
+        "com.samsung.android.app.notes",
+        "com.google.android.apps.docs",
+        "com.google.android.apps.docs.editors.docs",
+        "com.google.android.apps.docs.editors.sheets",
+        "com.google.android.apps.nbu.files",
+        "com.sec.android.app.myfiles",
+        "com.google.android.apps.authenticator2",
+        "com.azure.authenticator",
+        "com.authy.authy",
+        "com.x8bit.bitwarden",
+        "com.agilebits.onepassword",
+        "com.adobe.reader",
+        "com.adobe.scan.android",
+        "com.microsoft.office.officelens",
+        "com.google.android.apps.translate",
+        "com.google.android.apps.recorder",
+        "com.sec.android.app.voicenote",
+        "com.android.soundrecorder"
+      ],
+      "patterns": []
+    },
+    {
+      "need": "education",
+      "reason": "Education & learning tool",
+      "packages": [
+        "com.duolingo",
+        "org.khanacademy.android",
+        "org.coursera.android",
+        "org.edx.mobile",
+        "com.udemy.android",
+        "com.ichi2.anki",
+        "com.google.android.apps.classroom",
+        "notion.id",
+        "md.obsidian",
+        "org.wikipedia",
+        "com.brilliant.android",
+        "com.quizlet.quizletandroid",
+        "com.photomath.app",
+        "xyz.penpencil.physicswala",
+        "com.unacademyapp"
+      ],
+      "patterns": []
+    }
+  ],
+  "preset_communication_packages": [
+    "com.whatsapp",
+    "com.whatsapp.w4b",
+    "org.telegram.messenger",
+    "org.thoughtcrime.securesms",
+    "com.Slack",
+    "com.slack",
+    "com.microsoft.teams",
+    "com.discord",
+    "com.google.android.gm",
+    "com.microsoft.office.outlook",
+    "com.google.android.apps.tachyon",
+    "us.zoom.videomeetings",
+    "com.cisco.webex.meetings",
+    "com.google.android.apps.messaging",
+    "com.samsung.android.messaging"
+  ]
+}

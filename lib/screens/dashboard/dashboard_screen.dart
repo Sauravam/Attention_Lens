@@ -1,21 +1,34 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:google_fonts/google_fonts.dart';
+import '../../theme/app_typography.dart';
 import '../../models/category.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/neubrutalist_decorations.dart';
 import '../../widgets/app_header.dart';
+import '../../widgets/app_icon.dart';
 import '../../widgets/category_icon.dart';
 import '../../widgets/neubrutalist_button.dart';
 import '../../widgets/budget_alert_overlay.dart';
 import '../../widgets/usage_permission_dialog.dart';
+import '../../providers/accessibility_provider.dart';
+import '../../providers/allowed_apps_provider.dart';
 import '../../providers/budget_provider.dart';
+import '../../providers/coaching_provider.dart';
 import '../../providers/nudge_provider.dart';
 import '../../providers/permission_provider.dart';
+import '../../providers/timer_provider.dart' show focusSessionRevisionProvider;
 import '../../providers/usage_provider.dart'
-    show categoryMinutesTodayProvider, hourlyUsageProvider;
+    show
+        categoryMinutesTodayProvider,
+        hourlyUsageProvider,
+        todayAppGroupsProvider;
 import '../../providers/risk_prediction_provider.dart';
+import '../../router/app_router.dart';
+import '../../services/app_icon_service.dart';
+import '../../services/budget_coach_service.dart';
+import '../../services/overdrawn_presentation_coordinator.dart';
+import '../../services/usage_aggregation_service.dart';
 
 /// Dashboard screen — wired to Riverpod providers.
 ///
@@ -57,8 +70,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   Future<void> _syncUsage() async {
     if (!mounted) return;
     try {
-      // Re-check permission on every resume (handles mid-session revocation)
-      await ref.read(usagePermissionNotifierProvider.notifier).recheck();
+      // Sync native pause events, refresh daily lock, & re-check permissions in parallel
+      await Future.wait([
+        syncNativePauseEvents(ref),
+        ref.read(budgetActionsProvider).refreshForDate(),
+        ref.read(accessibilityEnabledProvider.notifier).recheck(),
+        ref.read(usagePermissionNotifierProvider.notifier).recheck(),
+      ]);
       final granted = ref.read(usagePermissionGrantedProvider) ?? false;
       if (!granted) {
         if (mounted) await UsagePermissionDialog.show(context);
@@ -75,6 +93,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ref
             .read(categoriesProvider.notifier)
             .updateSpentMinutes(categoryMinutes);
+        await ref.read(coachingCoordinatorProvider).syncSchedules();
       }
     } catch (_) {
       // Ignore if permission not granted
@@ -92,22 +111,64 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final hourlyUsageAsync = ref.watch(hourlyUsageProvider);
     final highestRisk = ref.watch(highestRiskProvider);
     final outlierState = ref.watch(outlierNotifierProvider);
+    final paceMap = ref.watch(coachPaceMapProvider);
+    final accEnabledAsync = ref.watch(accessibilityEnabledProvider);
+    final showAccBanner =
+        accEnabledAsync.hasValue && accEnabledAsync.value == false;
 
-    // ── Hard budget alert (100% exceeded) — shows full-screen overlay ──
-    ref.listen<OverBudgetAlert?>(overBudgetAlertProvider, (_, alert) {
+    // Refresh spent totals when a Focus Timer session finishes
+    ref.listen<int>(focusSessionRevisionProvider, (_, _) => _syncUsage());
+
+    // ── Hard budget alert (100% exceeded) — single-source idempotent presentation ──
+    ref.listen<AsyncValue<OverBudgetAlert?>>(overBudgetAlertProvider,
+        (_, next) {
+      final alert = next.valueOrNull;
       if (alert == null || !mounted) return;
+
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      final isForeground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+      final currentPath = GoRouterState.of(context).uri.path;
+      final coordinator = ref.read(overdrawnPresentationCoordinatorProvider);
+      final shouldPresent = coordinator.tryBeginPresentation(
+        OverdrawnPresentationEvent(
+          dateKey: OverdrawnPresentationCoordinator.todayKey(),
+          categoryId: alert.category.id,
+          eventId: 'in_app_${alert.category.id}_${alert.overspentMinutes}',
+          source: 'in_app_dialog',
+        ),
+        isAppInForeground: isForeground,
+        currentRoute: currentPath,
+      );
+      if (!shouldPresent) return;
+
       // Mark immediately so repeat syncs don't re-trigger this session
       markCategoryAlerted(ref, alert.category.id);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+        if (!mounted) {
+          coordinator.markDismissed();
+          return;
+        }
         BudgetAlertOverlay.show(
           context,
           categoryName: alert.category.name,
           categoryId: alert.category.id,
           overspentMinutes: alert.overspentMinutes,
+          allocatedMinutes: alert.category.allocatedMinutes,
+          spentMinutes: alert.category.spentMinutes,
+          packageId: alert.packageId,
+          appName: alert.appName,
           suggestion: alert.suggestion,
-          onViewBudget: () => context.push('/budget/edit'),
-        );
+          onViewBudget: () {
+            if (alert.suggestionId != null) {
+              ref.read(suggestionEngineProvider).recordFeedback(
+                    categoryId: alert.category.id,
+                    suggestionId: alert.suggestionId!,
+                    userAction: 'accepted',
+                  );
+            }
+            context.push('/budget/edit');
+          },
+        ).whenComplete(() => coordinator.markDismissed());
       });
     });
 
@@ -126,7 +187,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 borderRadius: BorderRadius.circular(12)),
             content: Text(
               '⏰ Approaching ${cat.name} limit — ${cat.allocatedMinutes - cat.spentMinutes}m remaining',
-              style: GoogleFonts.spaceGrotesk(
+              style: AppTypography.spaceGrotesk(
                   fontWeight: FontWeight.w600,
                   color: Colors.black87),
             ),
@@ -154,11 +215,319 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           slivers: [
             // ── Header ──
             SliverToBoxAdapter(
-              child: AppHeader(
-                title: 'Dashboard',
-                onAvatarTap: () => context.go('/settings'),
-              ),
+              child: AppHeader(title: 'Dashboard'),
             ),
+
+            // ── Non-blocking Accessibility Guard banner (off OR protection active) ──
+            if (showAccBanner)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: () =>
+                          context.push('/settings/permissions-protection'),
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: isLight
+                              ? const Color(0xFFFEF3C7)
+                              : const Color(0xFF3B2806),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isLight
+                                ? const Color(0xFFB45309)
+                                : const Color(0xFFF59E0B),
+                            width: 2,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: isLight
+                                  ? AppColors.lightShadow
+                                  : AppColors.darkShadow,
+                              offset: const Offset(3, 3),
+                            ),
+                          ],
+                        ),
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final narrow = constraints.maxWidth < 250;
+                            final iconBadge = Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: isLight
+                                    ? const Color(0xFFFDE68A)
+                                    : const Color(0xFF5A3E0A),
+                                borderRadius: BorderRadius.circular(9),
+                                border: Border.all(
+                                  color: isLight
+                                      ? const Color(0xFFB45309)
+                                      : const Color(0xFFF59E0B),
+                                  width: 1.5,
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.accessibility_new_outlined,
+                                color: isLight
+                                    ? const Color(0xFF78350F)
+                                    : const Color(0xFFFDE68A),
+                                size: 20,
+                              ),
+                            );
+                            final textCol = Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Accessibility Guard is off',
+                                  style: AppTypography.spaceGrotesk(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                    color: isLight
+                                        ? const Color(0xFF451A03)
+                                        : const Color(0xFFFEF3C7),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Overlay-only mode active. Tap to enable app blocking & YouTube/browser detection.',
+                                  style: AppTypography.spaceGrotesk(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                    color: isLight
+                                        ? const Color(0xFF78350F)
+                                        : const Color(0xFFFDE68A),
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ],
+                            );
+                            final ctaBadge = Container(
+                              constraints: const BoxConstraints(minHeight: 48),
+                              alignment: Alignment.center,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              decoration: NeubrutalistDecorations.pillBadge(
+                                color: AppColors.primary,
+                                borderColor: AppColors.lightBorder,
+                              ),
+                              child: Text(
+                                'Re-enable',
+                                style: AppTypography.spaceGrotesk(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.lightOnPrimary,
+                                ),
+                              ),
+                            );
+                            if (narrow) {
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      iconBadge,
+                                      const SizedBox(width: 10),
+                                      Expanded(child: textCol),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  ctaBadge,
+                                ],
+                              );
+                            }
+                            return Row(
+                              children: [
+                                iconBadge,
+                                const SizedBox(width: 12),
+                                Expanded(child: textCol),
+                                const SizedBox(width: 8),
+                                ctaBadge,
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else if (accEnabledAsync.valueOrNull == true)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => context.push(AppRoutes.allowedApps),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceSuccess(brightness),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: AppColors.borderSuccess(brightness),
+                          width: 1.8,
+                        ),
+                      ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final narrow = constraints.maxWidth < 250;
+                          if (narrow) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.verified_user_rounded,
+                                      color: AppColors.onSurfaceSuccess(
+                                        brightness,
+                                      ),
+                                      size: 20,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        'Protection active · ${ref.watch(allowedAppsProvider.select((s) => s.allowedCount))} Allowed Apps protected',
+                                        style: AppTypography.spaceGrotesk(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                          color: AppColors.onSurfaceSuccess(
+                                            brightness,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Text(
+                                    'Manage →',
+                                    style: AppTypography.spaceGrotesk(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.onSurfaceSuccess(
+                                        brightness,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              Icon(
+                                Icons.verified_user_rounded,
+                                color: AppColors.onSurfaceSuccess(brightness),
+                                size: 20,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Protection active · ${ref.watch(allowedAppsProvider.select((s) => s.allowedCount))} Allowed Apps protected',
+                                  style: AppTypography.spaceGrotesk(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.onSurfaceSuccess(brightness),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Manage →',
+                                style: AppTypography.spaceGrotesk(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.onSurfaceSuccess(brightness),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+            if (!ref.watch(
+                  allowedAppsProvider.select((s) => s.newAppPrompt),
+                ).isEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: Builder(
+                    builder: (context) {
+                      final prompt = ref.watch(
+                        allowedAppsProvider.select((s) => s.newAppPrompt),
+                      );
+                      final first = prompt.apps.first;
+                      final title = prompt.apps.length == 1
+                          ? 'New app: ${first.appLabel}. Pick a category / allow it?'
+                          : '${prompt.apps.length} new apps installed (${first.appLabel}, ...). Review them?';
+                      return Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceInfo(brightness),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: AppColors.borderInfo(brightness),
+                            width: 1.8,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: AppTypography.spaceGrotesk(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.onSurfaceInfo(brightness),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                FilledButton(
+                                  onPressed: () =>
+                                      context.push(AppRoutes.allowedApps),
+                                  child: const Text('Review'),
+                                ),
+                                const SizedBox(width: 8),
+                                TextButton(
+                                  onPressed: () => ref
+                                      .read(allowedAppsProvider.notifier)
+                                      .dismissNewAppPrompt(),
+                                  child: Text(
+                                    'Dismiss',
+                                    style: AppTypography.spaceGrotesk(
+                                      fontWeight: FontWeight.w700,
+                                      color:
+                                          AppColors.onSurfaceInfo(brightness),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
 
             // ── REMAINING BALANCE hero card ──
             SliverToBoxAdapter(
@@ -172,29 +541,37 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     children: [
                       Text(
                         'REMAINING BALANCE',
-                        style: GoogleFonts.spaceGrotesk(
-                          fontSize: 11,
+                        style: AppTypography.spaceGrotesk(
+                          fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          letterSpacing: 1.5,
+                          letterSpacing: 1.2,
                           color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
                         ),
                       ),
                       const SizedBox(height: 8),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.end,
+                        spacing: 10,
+                        runSpacing: 8,
                         children: [
-                          Text(
-                            '${remaining}m',
-                            style: GoogleFonts.spaceGrotesk(
-                              fontSize: 56,
-                              fontWeight: FontWeight.w900,
-                              color: balanceColor,
-                              height: 1.0,
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              '${remaining}m',
+                              style: AppTypography.spaceGrotesk(
+                                fontSize: 56,
+                                fontWeight: FontWeight.w900,
+                                color: AppColors.accessibleColorForRaw(
+                                  balanceColor,
+                                  brightness,
+                                ),
+                                height: 1.0,
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 12),
                           Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.only(bottom: 8),
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                               decoration: NeubrutalistDecorations.pillBadge(
@@ -205,7 +582,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                               ),
                               child: Text(
                                 '🔥 ${burnRate.minutesPerHour.toStringAsFixed(1)}m/hr',
-                                style: GoogleFonts.spaceGrotesk(
+                                style: AppTypography.spaceGrotesk(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
                                   color: isLight
@@ -235,18 +612,26 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            '${totalSpent}m used',
-                            style: GoogleFonts.spaceGrotesk(
-                              fontSize: 11,
-                              color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
+                          Flexible(
+                            child: Text(
+                              '${totalSpent}m used',
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTypography.spaceGrotesk(
+                                fontSize: 11,
+                                color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
+                              ),
                             ),
                           ),
-                          Text(
-                            '${totalAllocated ~/ 60}h ${totalAllocated % 60}m budget',
-                            style: GoogleFonts.spaceGrotesk(
-                              fontSize: 11,
-                              color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              '${totalAllocated ~/ 60}h ${totalAllocated % 60}m budget',
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.right,
+                              style: AppTypography.spaceGrotesk(
+                                fontSize: 11,
+                                color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
+                              ),
                             ),
                           ),
                         ],
@@ -332,7 +717,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                   children: [
                                     Text(
                                       '$riskEmoji AI INSIGHT',
-                                      style: GoogleFonts.spaceGrotesk(
+                                      style: AppTypography.spaceGrotesk(
                                         fontSize: 10,
                                         fontWeight: FontWeight.w800,
                                         letterSpacing: 1.2,
@@ -352,7 +737,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                 ),
                                 child: Text(
                                   prediction.riskLevel.toUpperCase(),
-                                  style: GoogleFonts.spaceGrotesk(
+                                  style: AppTypography.spaceGrotesk(
                                     fontSize: 10,
                                     fontWeight: FontWeight.w800,
                                     color: Colors.white,
@@ -365,7 +750,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           // ── Reasoning text ──
                           Text(
                             prediction.reasoning,
-                            style: GoogleFonts.spaceGrotesk(
+                            style: AppTypography.spaceGrotesk(
                               fontSize: 13,
                               color: isLight
                                   ? AppColors.lightOnBackground
@@ -397,7 +782,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                   Expanded(
                                     child: Text(
                                       prediction.suggestion!,
-                                      style: GoogleFonts.spaceGrotesk(
+                                      style: AppTypography.spaceGrotesk(
                                         fontSize: 12,
                                         color: riskColor,
                                         fontWeight: FontWeight.w600,
@@ -415,7 +800,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                             const SizedBox(height: 8),
                             Text(
                               '${prediction.timeWindow}  ·  Typical: ${prediction.baselineMinutes}m  ·  Projected: ${prediction.projectedMinutes}m',
-                              style: GoogleFonts.spaceGrotesk(
+                              style: AppTypography.spaceGrotesk(
                                 fontSize: 10,
                                 color: isLight
                                     ? AppColors.lightSubtext
@@ -479,7 +864,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                 isOutlier
                                     ? 'Outlier Day — AI ignoring today'
                                     : 'Mark as Outlier Day',
-                                style: GoogleFonts.spaceGrotesk(
+                                style: AppTypography.spaceGrotesk(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w700,
                                   color: isOutlier
@@ -493,7 +878,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                 isOutlier
                                     ? 'Sick day / travel / holiday excluded from your baseline'
                                     : 'Sick day, travel or holiday? Exclude from AI baseline.',
-                                style: GoogleFonts.spaceGrotesk(
+                                style: AppTypography.spaceGrotesk(
                                   fontSize: 11,
                                   color: isLight
                                       ? AppColors.lightSubtext
@@ -524,24 +909,31 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      'DIGITAL WALLETS',
-                      style: GoogleFonts.spaceGrotesk(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.5,
-                        color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
+                    Flexible(
+                      child: Text(
+                        'DIGITAL WALLETS',
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.spaceGrotesk(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.2,
+                          color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
+                        ),
                       ),
                     ),
+                    const SizedBox(width: 8),
                     GestureDetector(
                       onTap: () => context.push('/budget/edit'),
-                      child: Text(
-                        'EDIT →',
-                        style: GoogleFonts.spaceGrotesk(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.primary,
-                          letterSpacing: 1.0,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Text(
+                          'EDIT →',
+                          style: AppTypography.spaceGrotesk(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.accentText(brightness),
+                            letterSpacing: 1.0,
+                          ),
                         ),
                       ),
                     ),
@@ -565,58 +957,126 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
                   final iconData = _iconForCategory(cat.id);
                   final color = Color(cat.colorValue);
+                  final pace = paceMap[cat.id];
 
-                  return Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 5),
-                    padding: const EdgeInsets.all(14),
-                    decoration: NeubrutalistDecorations.standardCard(brightness: brightness),
-                    child: Row(
-                      children: [
-                        CategoryIcon(icon: iconData, color: color, size: 42),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    cat.name,
-                                    style: GoogleFonts.spaceGrotesk(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      color: isLight
-                                          ? AppColors.lightOnBackground
-                                          : AppColors.darkOnBackground,
-                                    ),
+                  return GestureDetector(
+                    onTap: () => _showWalletDetailSheet(context, cat),
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 5),
+                      padding: const EdgeInsets.all(14),
+                      decoration: NeubrutalistDecorations.standardCard(brightness: brightness),
+                      child: Row(
+                        children: [
+                          CategoryIcon(icon: iconData, color: color, size: 42),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    final titleText = Text(
+                                      cat.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTypography.spaceGrotesk(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                        color: isLight
+                                            ? AppColors.lightOnBackground
+                                            : AppColors.darkOnBackground,
+                                      ),
+                                    );
+                                    final statCluster = Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            '${cat.spentMinutes}m / ${cat.allocatedMinutes}m',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: AppTypography.spaceGrotesk(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color:
+                                                  AppColors.accessibleColorForRaw(
+                                                statusColor,
+                                                brightness,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Icon(
+                                          Icons.chevron_right_rounded,
+                                          size: 16,
+                                          color: AppColors.secondaryText(
+                                            brightness,
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                    if (constraints.maxWidth < 155) {
+                                      return Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          titleText,
+                                          const SizedBox(height: 2),
+                                          statCluster,
+                                        ],
+                                      );
+                                    }
+                                    return Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Flexible(child: titleText),
+                                        const SizedBox(width: 8),
+                                        statCluster,
+                                      ],
+                                    );
+                                  },
+                                ),
+                                const SizedBox(height: 8),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(3),
+                                  child: LinearProgressIndicator(
+                                    value: pct,
+                                    minHeight: 8,
+                                    backgroundColor: isLight
+                                        ? AppColors.lightBorder.withValues(alpha: 0.3)
+                                        : AppColors.darkBorder,
+                                    valueColor: AlwaysStoppedAnimation<Color>(statusColor),
                                   ),
+                                ),
+                                if (pace != null) ...[
+                                  const SizedBox(height: 6),
                                   Text(
-                                    '${cat.spentMinutes}m / ${cat.allocatedMinutes}m',
-                                    style: GoogleFonts.spaceGrotesk(
-                                      fontSize: 11,
+                                    pace.dashboardPaceLine,
+                                    style: AppTypography.spaceGrotesk(
+                                      fontSize: 12,
                                       fontWeight: FontWeight.w600,
-                                      color: statusColor,
+                                      color: pace.feasibility ==
+                                              CoachFeasibility.impossible
+                                          ? AppColors.error
+                                          : pace.feasibility ==
+                                                  CoachFeasibility.completed
+                                              ? AppColors.categoryTextColor(
+                                                  'deep_work',
+                                                  brightness,
+                                                )
+                                              : (isLight
+                                                  ? AppColors.lightSubtext
+                                                  : AppColors.darkSubtext),
                                     ),
                                   ),
                                 ],
-                              ),
-                              const SizedBox(height: 8),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(3),
-                                child: LinearProgressIndicator(
-                                  value: pct,
-                                  minHeight: 8,
-                                  backgroundColor: isLight
-                                      ? AppColors.lightBorder.withValues(alpha: 0.3)
-                                      : AppColors.darkBorder,
-                                  valueColor: AlwaysStoppedAnimation<Color>(statusColor),
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   );
                 },
@@ -630,10 +1090,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 padding: const EdgeInsets.fromLTRB(20, 24, 20, 10),
                 child: Text(
                   'DAILY SPENDING',
-                  style: GoogleFonts.spaceGrotesk(
-                    fontSize: 11,
+                  style: AppTypography.spaceGrotesk(
+                    fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    letterSpacing: 1.5,
+                    letterSpacing: 1.2,
                     color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
                   ),
                 ),
@@ -648,15 +1108,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   height: 160,
                   padding: const EdgeInsets.all(16),
                   decoration: NeubrutalistDecorations.chartCard(brightness: brightness),
-                  child: CustomPaint(
-                    size: const Size(double.infinity, 128),
-                    painter: _AreaChartPainter(
-                      data: hourlyUsageAsync.when(
-                        data: (d) => d,
-                        loading: () => List<int>.filled(24, 0),
-                        error: (_, _) => List<int>.filled(24, 0),
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      size: const Size(double.infinity, 128),
+                      painter: _AreaChartPainter(
+                        data: hourlyUsageAsync.when(
+                          data: (d) => d,
+                          loading: () => List<int>.filled(24, 0),
+                          error: (_, _) => List<int>.filled(24, 0),
+                        ),
+                        isLight: isLight,
                       ),
-                      isLight: isLight,
                     ),
                   ),
                 ),
@@ -665,6 +1127,135 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
             const SliverToBoxAdapter(child: SizedBox(height: 24)),
           ],
+        ),
+      ),
+    );
+  }
+
+  void _showWalletDetailSheet(BuildContext context, Category cat) {
+    final brightness = Theme.of(context).brightness;
+    final fg = AppColors.primaryText(brightness);
+    final sub = AppColors.secondaryText(brightness);
+    final groups = ref.read(todayAppGroupsProvider).valueOrNull ?? const [];
+    final iconService = ref.read(appIconServiceProvider);
+
+    final contributors = <({AggregatedAppGroup group, int mins})>[];
+    for (final g in groups) {
+      final mins = g.categoryBreakdown[cat.id] ?? 0;
+      if (mins > 0) {
+        contributors.add((group: g, mins: mins));
+      }
+    }
+    contributors.sort((a, b) => b.mins.compareTo(a.mins));
+    if (contributors.isNotEmpty) {
+      iconService.warmVisiblePackages(
+        contributors.take(12).map((c) => c.group.packageId).toList(),
+      );
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.surfaceFor(brightness),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    '${cat.name} Breakdown',
+                    style: AppTypography.spaceGrotesk(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: fg,
+                    ),
+                  ),
+                  Text(
+                    '${cat.spentMinutes}m / ${cat.allocatedMinutes}m',
+                    style: AppTypography.spaceGrotesk(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.categoryTextColor(cat.id, brightness),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (contributors.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Text(
+                    'No apps recorded in ${cat.name} today.',
+                    style: AppTypography.spaceGrotesk(fontSize: 14, color: sub),
+                  ),
+                )
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 320),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: contributors.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (_, idx) {
+                      final item = contributors[idx];
+                      return Row(
+                        children: [
+                          AppIcon(
+                            packageId: item.group.packageId,
+                            appLabel: item.group.appName,
+                            categoryId: cat.id,
+                            size: 38,
+                            iconService: iconService,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  item.group.appName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTypography.spaceGrotesk(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: fg,
+                                  ),
+                                ),
+                                if (item.group.hasContentSplits)
+                                  Text(
+                                    'Content-aware attribution',
+                                    style: AppTypography.spaceGrotesk(
+                                      fontSize: 12,
+                                      color: sub,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          Text(
+                            '${item.mins}m',
+                            style: AppTypography.spaceGrotesk(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.categoryTextColor(
+                                  cat.id, brightness),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

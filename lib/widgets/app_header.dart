@@ -3,10 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../theme/app_colors.dart';
 import '../theme/theme_provider.dart';
 import 'app_logo.dart';
+import 'profile_avatar_button.dart';
 
-/// Shared header bar used on Dashboard, Statement, Insights.
-/// 
-/// Layout: [Logo badge] [Title] ... [Moon/Sun toggle] [Avatar circle]
+/// Shared header bar used on Dashboard, Statement, Insights, and Settings.
+///
+/// Layout: [Logo badge] [Title] ... [Moon/Sun toggle (>=48dp)] [ProfileAvatarButton (>=48dp)]
 class AppHeader extends ConsumerWidget {
   final String title;
   final VoidCallback? onAvatarTap;
@@ -26,65 +27,67 @@ class AppHeader extends ConsumerWidget {
     final textTheme = Theme.of(context).textTheme;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         children: [
+          const SizedBox(width: 4),
           // Logo badge
           const AppLogo.small(),
           const SizedBox(width: 10),
 
           // Title
-          Text(
-            title,
-            style: textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-
-          const Spacer(),
-
-          // Moon/Sun toggle
-          GestureDetector(
-            onTap: () => themeNotifier.toggleTheme(),
-            child: Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: isLight ? AppColors.lightOnBackground : AppColors.darkSurfaceElevated,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                themeMode == ThemeMode.dark
-                    ? Icons.wb_sunny_outlined
-                    : Icons.dark_mode_outlined,
-                color: isLight ? AppColors.lightSurface : AppColors.darkOnBackground,
-                size: 20,
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w700,
               ),
             ),
           ),
-          const SizedBox(width: 10),
 
-          // Avatar circle
-          GestureDetector(
-            onTap: onAvatarTap,
-            child: Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: AppColors.primary.withValues(alpha: 0.2),
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: isLight ? AppColors.lightBorder : AppColors.darkBorder,
-                  width: 2,
+          const SizedBox(width: 4),
+
+          // Moon/Sun toggle (>= 48dp accessible hit target)
+          Semantics(
+            button: true,
+            label: themeMode == ThemeMode.dark
+                ? 'Switch to light theme'
+                : 'Switch to dark theme',
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => themeNotifier.toggleTheme(),
+              child: SizedBox(
+                width: 48,
+                height: 48,
+                child: Center(
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: isLight
+                          ? AppColors.lightOnBackground
+                          : AppColors.darkSurfaceElevated,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      themeMode == ThemeMode.dark
+                          ? Icons.wb_sunny_outlined
+                          : Icons.dark_mode_outlined,
+                      color: isLight
+                          ? AppColors.lightSurface
+                          : AppColors.darkOnBackground,
+                      size: 20,
+                    ),
+                  ),
                 ),
               ),
-              child: Icon(
-                Icons.person_outline,
-                color: isLight ? AppColors.lightOnBackground : AppColors.darkOnBackground,
-                size: 20,
-              ),
             ),
           ),
+
+          // Working profile avatar button (>= 48dp accessible hit target)
+          ProfileAvatarButton(onTap: onAvatarTap),
         ],
       ),
     );

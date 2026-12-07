@@ -1,118 +1,438 @@
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../models/allowed_app.dart';
 import '../models/app_usage_entry.dart';
 import '../models/usage_log.dart';
+import '../services/budget_rules_service.dart';
+import '../services/usage_aggregation_service.dart';
+import '../services/usage_overlap_calculator.dart';
 import '../services/usage_tracking_service.dart';
 import '../services/auto_categorization_service.dart';
 import '../services/local_db_service.dart';
+import 'accessibility_provider.dart';
+import 'notification_prefs_provider.dart';
+import '../services/enforcement_snapshot_service.dart';
+import 'timer_provider.dart'
+    show focusSessionRevisionProvider, sharedPreferencesProvider;
 
-// ── Singleton service providers ───────────────────────────────────────────────
+export '../services/usage_tracking_service.dart'
+    show usageTrackingServiceProvider;
 
-final usageTrackingServiceProvider = Provider<UsageTrackingService>(
-    (ref) => UsageTrackingService());
+// ── Unified Today Usage Aggregation (Single Source of Truth) ─────────────────
 
-// ── Real-time data providers ──────────────────────────────────────────────────
-
-/// Today's usage entries, fetched live from UsageStatsManager.
-///
-/// ── Key behaviours ──────────────────────────────────────────────────────
-/// 1. Merges multiple raw logs for the same packageId (Android may return
-///    duplicate rows under certain API levels) — each app appears ONCE.
-/// 2. Uses the real `lastTimeUsed` timestamp (e.g. "2:34 PM") instead of
-///    midnight, so the Statement screen shows accurate session times.
-/// 3. Saves today's category totals to SQLite so Insights fills without
-///    waiting for the background sync worker.
-final todayEntriesProvider = FutureProvider<List<AppUsageEntry>>((ref) async {
+final todayAggregatedUsageProvider =
+    FutureProvider<AggregatedDayUsage>((ref) async {
+  ref.watch(focusSessionRevisionProvider);
   final tracker = ref.watch(usageTrackingServiceProvider);
   final categorizationService = ref.watch(autoCategorizationServiceProvider);
   final db = ref.watch(localDbServiceProvider);
+  final bridge = ref.watch(accessibilityBridgeServiceProvider);
+  final notifPrefs = ref.watch(notificationPrefsProvider);
+  final coordinator = ref.watch(contentCoordinatorProvider);
 
-  final logs = await tracker.fetchTodayUsage();
-  if (logs.isEmpty) return [];
+  final now = DateTime.now();
+  final today = BudgetRulesService.dateKey(now);
+  final nowMs = now.millisecondsSinceEpoch;
+  final contentAllowed = notifPrefs.contentDetectionEnabled;
 
-  // ── Step 1: Merge by packageId ────────────────────────────────────────
-  // Android's INTERVAL_DAILY query should already aggregate, but just in
-  // case, we sum minutes and keep the latest lastTimeUsed per package.
-  final merged = <String, UsageLog>{};
-  for (final log in logs) {
-    if (log.durationMinutes <= 0) continue;
-    final existing = merged[log.packageId];
-    if (existing == null) {
-      merged[log.packageId] = log;
-    } else {
-      // Sum minutes; keep more recent lastTimeUsed
-      final laterTime = (log.lastTimeUsed != null &&
-              existing.lastTimeUsed != null &&
-              log.lastTimeUsed!.isAfter(existing.lastTimeUsed!))
-          ? log.lastTimeUsed
-          : existing.lastTimeUsed;
-      merged[log.packageId] = UsageLog(
-        id: existing.id,
-        packageId: existing.packageId,
-        startTime: existing.startTime,
-        endTime: existing.endTime,
-        durationMinutes: existing.durationMinutes + log.durationMinutes,
-        lastTimeUsed: laterTime,
+  final parallel = await Future.wait<dynamic>([
+    tracker.fetchTodayUsage(),
+    tracker.fetchTodayIntervals(),
+    db.getFocusMinutesForDate(today),
+    if (contentAllowed)
+      db.getContentSessionsForDate(today)
+    else
+      Future.value(const <Map<String, dynamic>>[]),
+    db.getAllowedApps(),
+  ]);
+
+  final logs = parallel[0] as List<UsageLog>;
+  final intervals = parallel[1] as List<ForegroundAppInterval>;
+  final focusMinutes = parallel[2] as Map<String, int>;
+  final rawSessions = parallel[3] as List<Map<String, dynamic>>;
+  final allowedRules = parallel[4] as List<AllowedAppRule>;
+
+  final excludedPkgs = <String>{
+    for (final r in allowedRules)
+      if (r.excludeFromBudget && r.isActiveAt(nowMs)) r.packageId,
+  };
+
+  final merged = UsageAggregationService.mergeLogsByPackage(logs);
+  final appsByPackage = <String, AppMetadataInput>{};
+  final pkgToSource = <String, String>{};
+  final pkgToConf = <String, double>{};
+
+  for (final log in merged.values) {
+    final label = _labelForLog(log);
+    final suggestion = await categorizationService.suggest(
+      appName: label,
+      packageId: log.packageId,
+      osCategory: log.osCategory,
+    );
+    final cat = suggestion?.suggestedCategory ?? 'utility';
+    final src = suggestion?.source ?? 'default_utility';
+    final conf = suggestion?.confidenceScore ?? 0.5;
+    pkgToSource[log.packageId] = src;
+    pkgToConf[log.packageId] = conf;
+
+    appsByPackage[log.packageId] = AppMetadataInput(
+      packageId: log.packageId,
+      appName: label,
+      totalMinutes: log.durationMinutes,
+      defaultCategory: cat,
+      categorySource: src,
+      categoryConfidence: conf,
+      lastUsedAt: log.lastTimeUsed ?? now,
+    );
+  }
+
+  for (final iv in intervals) {
+    if (!appsByPackage.containsKey(iv.packageId) &&
+        !excludedPkgs.contains(iv.packageId)) {
+      final label = _friendlyName(iv.packageId);
+      final s = await categorizationService.suggest(
+        appName: label,
+        packageId: iv.packageId,
+      );
+      final cat = s?.suggestedCategory ?? 'utility';
+      appsByPackage[iv.packageId] = AppMetadataInput(
+        packageId: iv.packageId,
+        appName: label,
+        totalMinutes: 0,
+        defaultCategory: cat,
+        categorySource: s?.source ?? 'heuristic',
+        categoryConfidence: s?.confidenceScore ?? 0.5,
+        lastUsedAt: DateTime.fromMillisecondsSinceEpoch(iv.endMs),
       );
     }
   }
 
-  // ── Step 2: Categorise and build entries ─────────────────────────────
-  final entries = <AppUsageEntry>[];
-  final categoryTotals = <String, int>{};
+  final storedSessions = [
+    for (final r in rawSessions) StoredContentSession.fromDbRow(r),
+  ];
 
-  for (final log in merged.values) {
-    final suggestion = await categorizationService.suggest(
-      appName: _friendlyName(log.packageId),
-      packageId: log.packageId,
+  // Offload large day computations cleanly when interval+session arrays grow
+  AggregatedDayUsage aggregated;
+  if (intervals.length + storedSessions.length > 80) {
+    aggregated = await compute(_aggregateInBackground, {
+      'dateStr': today,
+      'apps': {
+        for (final e in appsByPackage.entries)
+          e.key: {
+            'packageId': e.value.packageId,
+            'appName': e.value.appName,
+            'totalMinutes': e.value.totalMinutes,
+            'defaultCategory': e.value.defaultCategory,
+            'categorySource': e.value.categorySource,
+            'categoryConfidence': e.value.categoryConfidence,
+            'lastUsedMs': e.value.lastUsedAt.millisecondsSinceEpoch,
+          },
+      },
+      'intervals': [
+        for (final iv in intervals)
+          {'p': iv.packageId, 's': iv.startMs, 'e': iv.endMs},
+      ],
+      'sessions': rawSessions,
+      'focusMinutes': focusMinutes,
+      'excluded': excludedPkgs.toList(),
+      'overrides': coordinator.latestOverrideKeyByPackage,
+      'contentAllowed': contentAllowed,
+    });
+  } else {
+    aggregated = UsageAggregationService.aggregateDay(
+      dateStr: today,
+      appsByPackage: appsByPackage,
+      intervals: intervals,
+      contentSessions: storedSessions,
+      focusMinutes: focusMinutes,
+      excludedFromBudgetPackages: excludedPkgs,
+      latestOverrideKeyByPackage: coordinator.latestOverrideKeyByPackage,
+      contentDetectionEnabled: contentAllowed,
     );
-    final categoryId = suggestion?.suggestedCategory ?? 'utility';
-    final isPositive = categoryId == 'deep_work' || categoryId == 'learning';
-
-    // Use real last-used time; fall back to current time
-    final displayTime = log.lastTimeUsed ?? DateTime.now();
-
-    entries.add(AppUsageEntry(
-      id: log.id,
-      appName: _friendlyName(log.packageId),
-      packageId: log.packageId,
-      categoryId: categoryId,
-      minutesSpent: log.durationMinutes,
-      isPositive: isPositive,
-      timestamp: displayTime,
-    ));
-
-    categoryTotals[categoryId] =
-        (categoryTotals[categoryId] ?? 0) + log.durationMinutes;
   }
 
-  // ── Step 3: Persist to SQLite (so Insights graph fills up) ───────────
-  if (categoryTotals.isNotEmpty) {
-    final today = DateTime.now().toIso8601String().substring(0, 10);
-    await db.saveDailyUsage(today, categoryTotals);
+  // Persist aggregated category + app rows cleanly for insights, ML & backup
+  final budgetCats = aggregated.categoryMinutesForBudget;
+  if (budgetCats.isNotEmpty) {
+    await db.saveDailyUsage(today, budgetCats);
   }
 
-  // Sort: most time spent first
-  entries.sort((a, b) => b.minutesSpent.compareTo(a.minutesSpent));
-  return entries;
+  if (aggregated.flatEntries.isNotEmpty) {
+    try {
+      await db.saveDailyAppUsage(
+        today,
+        aggregated.flatEntries
+            .map((e) => {
+                  LocalDbService.colPackageId: e.packageId,
+                  LocalDbService.colAppName: e.appName,
+                  LocalDbService.colCategory: e.categoryId,
+                  LocalDbService.colCategorySource: e.isContentSplit
+                      ? 'content_detection'
+                      : (pkgToSource[e.packageId] ?? 'heuristic'),
+                  LocalDbService.colConfidence: e.confidence ??
+                      (pkgToConf[e.packageId] ?? 0.5),
+                  LocalDbService.colMinutesSpent: e.minutesSpent,
+                  LocalDbService.colIsContentSplit: e.isContentSplit ? 1 : 0,
+                  LocalDbService.colSplitSummary: e.splitSummary,
+                  LocalDbService.colLastUsedAt: e.timestamp.toIso8601String(),
+                })
+            .toList(),
+        replaceForDate: true,
+      );
+    } catch (_) {}
+
+    try {
+      final hourlyRows = await tracker.fetchHourlyAppUsage();
+      if (hourlyRows.isNotEmpty) {
+        final resolvedHourlyCats =
+            Map<String, String>.from(aggregated.packageCategories);
+        final mapped =
+            <({int hour, String category, String packageId, int minutes})>[];
+        for (final r in hourlyRows) {
+          var cat = resolvedHourlyCats[r.packageName];
+          if (cat == null) {
+            cat = (await categorizationService.suggest(
+                  appName: _friendlyName(r.packageName),
+                  packageId: r.packageName,
+                ))
+                    ?.suggestedCategory ??
+                'utility';
+            resolvedHourlyCats[r.packageName] = cat;
+          }
+          mapped.add((
+            hour: r.hour,
+            category: cat,
+            packageId: r.packageName,
+            minutes: r.minutes,
+          ));
+        }
+        await db.saveHourlyUsage(today, mapped);
+      }
+    } catch (_) {}
+  }
+
+  // Sync unified enforcement snapshot cleanly from the same truth
+  await bridge.updateEnforcementRules(
+    packageCategories: aggregated.packageCategories,
+    categorySpent: budgetCats,
+  );
+  try {
+    final prefs = ref.read(sharedPreferencesProvider);
+    await EnforcementSnapshotService.buildAndSyncSnapshot(
+      prefs: prefs,
+      db: db,
+      bridge: bridge,
+      explicitSpentMinutes: budgetCats,
+      extraPackageCategories: aggregated.packageCategories,
+      extraPackageMinutes: aggregated.packageTotalMinutes,
+    );
+  } catch (_) {}
+
+  return aggregated;
 });
 
-/// Yesterday's usage entries.
-///
-/// Priority:
-///  1. SQLite `daily_usage` table (populated by background sync worker)
-///  2. Live Android UsageStatsManager call for yesterday's window
-///     (fallback — guarantees yesterday data even on first app open)
+AggregatedDayUsage _aggregateInBackground(Map<String, dynamic> payload) {
+  final appsRaw = (payload['apps'] as Map).cast<String, dynamic>();
+  final apps = <String, AppMetadataInput>{};
+  for (final e in appsRaw.entries) {
+    final v = Map<String, dynamic>.from(e.value as Map);
+    apps[e.key] = AppMetadataInput(
+      packageId: v['packageId'] as String,
+      appName: v['appName'] as String,
+      totalMinutes: v['totalMinutes'] as int,
+      defaultCategory: v['defaultCategory'] as String,
+      categorySource: v['categorySource'] as String,
+      categoryConfidence: (v['categoryConfidence'] as num).toDouble(),
+      lastUsedAt: DateTime.fromMillisecondsSinceEpoch(v['lastUsedMs'] as int),
+    );
+  }
+  final ivRaw = (payload['intervals'] as List).cast<Map<dynamic, dynamic>>();
+  final intervals = [
+    for (final m in ivRaw)
+      ForegroundAppInterval(
+        packageId: m['p'] as String,
+        startMs: m['s'] as int,
+        endMs: m['e'] as int,
+      ),
+  ];
+  final sessRaw = (payload['sessions'] as List).cast<Map<dynamic, dynamic>>();
+  final sessions = [
+    for (final r in sessRaw)
+      StoredContentSession.fromDbRow(Map<String, dynamic>.from(r)),
+  ];
+  return UsageAggregationService.aggregateDay(
+    dateStr: payload['dateStr'] as String,
+    appsByPackage: apps,
+    intervals: intervals,
+    contentSessions: sessions,
+    focusMinutes: (payload['focusMinutes'] as Map).cast<String, int>(),
+    excludedFromBudgetPackages:
+        Set<String>.from(payload['excluded'] as List<dynamic>),
+    latestOverrideKeyByPackage:
+        (payload['overrides'] as Map).cast<String, String>(),
+    contentDetectionEnabled: payload['contentAllowed'] as bool,
+  );
+}
+
+final todayAppGroupsProvider =
+    FutureProvider<List<AggregatedAppGroup>>((ref) async {
+  final agg = await ref.watch(todayAggregatedUsageProvider.future);
+  return agg.appGroups;
+});
+
+/// Today's flattened usage entries, derived directly from [todayAggregatedUsageProvider].
+final todayEntriesProvider = FutureProvider<List<AppUsageEntry>>((ref) async {
+  final agg = await ref.watch(todayAggregatedUsageProvider.future);
+  return agg.flatEntries;
+});
+
+/// Yesterday's real per-app usage entries (never synthetic category-only stubs
+/// unless per-app logs are completely unavailable).
 final yesterdayEntriesProvider =
     FutureProvider<List<AppUsageEntry>>((ref) async {
   final db = ref.watch(localDbServiceProvider);
   final tracker = ref.watch(usageTrackingServiceProvider);
   final categorizationService = ref.watch(autoCategorizationServiceProvider);
+  final notifPrefs = ref.watch(notificationPrefsProvider);
 
   final yesterday = DateTime.now().subtract(const Duration(days: 1));
-  final dateStr =
-      '${yesterday.year}-${yesterday.month.toString().padLeft(2, '0')}-${yesterday.day.toString().padLeft(2, '0')}';
+  final dateStr = BudgetRulesService.dateKey(yesterday);
 
-  // ── Step 1: Try SQLite first ──────────────────────────────────────────
+  // 1. Prefer real per-app rows persisted in `daily_app_usage` + `content_sessions`
+  final appRows = await db.getDailyAppUsage(startDate: dateStr, endDate: dateStr);
+  if (appRows.isNotEmpty) {
+    final rawSessions = notifPrefs.contentDetectionEnabled
+        ? await db.getContentSessionsForDate(dateStr)
+        : const <Map<String, dynamic>>[];
+    final storedSessions = [
+      for (final r in rawSessions) StoredContentSession.fromDbRow(r),
+    ];
+
+    // If `daily_app_usage` already recorded per-package rows, return grouped entries
+    // preserving real `packageId` so AppIcon renders real app icons for Yesterday!
+    final byPkg = <String, int>{};
+    final nameByPkg = <String, String>{};
+    final catByPkg = <String, String>{};
+    final confByPkg = <String, double>{};
+    final srcByPkg = <String, String>{};
+    final tsByPkg = <String, DateTime>{};
+
+    for (final row in appRows) {
+      final pkg = row[LocalDbService.colPackageId]?.toString() ?? '';
+      final mins = (row[LocalDbService.colMinutesSpent] as num?)?.toInt() ?? 0;
+      if (pkg.isEmpty || mins <= 0) continue;
+      final rawName = row[LocalDbService.colAppName]?.toString() ?? _friendlyName(pkg);
+      // Strip old content suffix so aggregation cleanly re-groups splits
+      final cleanName = rawName.split(' · ').first;
+      byPkg[pkg] = (byPkg[pkg] ?? 0) + mins;
+      nameByPkg.putIfAbsent(pkg, () => cleanName);
+      final cat = row[LocalDbService.colCategory]?.toString() ?? 'utility';
+      if (!catByPkg.containsKey(pkg) ||
+          row[LocalDbService.colCategorySource]?.toString() == 'user_correction') {
+        catByPkg[pkg] = cat;
+      }
+      srcByPkg[pkg] =
+          row[LocalDbService.colCategorySource]?.toString() ?? 'heuristic';
+      confByPkg[pkg] =
+          (row[LocalDbService.colConfidence] as num?)?.toDouble() ?? 0.5;
+      final parsedTs = DateTime.tryParse(
+          row[LocalDbService.colLastUsedAt]?.toString() ?? '');
+      if (parsedTs != null) tsByPkg[pkg] = parsedTs;
+    }
+
+    if (byPkg.isNotEmpty) {
+      final apps = <String, AppMetadataInput>{
+        for (final e in byPkg.entries)
+          e.key: AppMetadataInput(
+            packageId: e.key,
+            appName: nameByPkg[e.key] ?? _friendlyName(e.key),
+            totalMinutes: e.value,
+            defaultCategory: catByPkg[e.key] ?? 'utility',
+            categorySource: srcByPkg[e.key] ?? 'heuristic',
+            categoryConfidence: confByPkg[e.key] ?? 0.5,
+            lastUsedAt: tsByPkg[e.key] ?? yesterday.copyWith(hour: 23, minute: 59),
+          ),
+      };
+      final agg = UsageAggregationService.aggregateDay(
+        dateStr: dateStr,
+        appsByPackage: apps,
+        contentSessions: storedSessions,
+        contentDetectionEnabled: notifPrefs.contentDetectionEnabled,
+      );
+      return [
+        for (final g in agg.appGroups) g.toParentEntry(dateStr),
+      ];
+    }
+  }
+
+  // 2. Otherwise query native UsageStatsManager for yesterday and persist real packages
+  final logs = await tracker.fetchYesterdayUsage();
+  if (logs.isNotEmpty) {
+    final merged = UsageAggregationService.mergeLogsByPackage(logs);
+    final apps = <String, AppMetadataInput>{};
+    for (final log in merged.values) {
+      final label = _labelForLog(log);
+      final suggestion = await categorizationService.suggest(
+        appName: label,
+        packageId: log.packageId,
+        osCategory: log.osCategory,
+      );
+      apps[log.packageId] = AppMetadataInput(
+        packageId: log.packageId,
+        appName: label,
+        totalMinutes: log.durationMinutes,
+        defaultCategory: suggestion?.suggestedCategory ?? 'utility',
+        categorySource: suggestion?.source ?? 'default_utility',
+        categoryConfidence: suggestion?.confidenceScore ?? 0.5,
+        lastUsedAt: log.lastTimeUsed ?? yesterday,
+      );
+    }
+
+    final rawSessions = notifPrefs.contentDetectionEnabled
+        ? await db.getContentSessionsForDate(dateStr)
+        : const <Map<String, dynamic>>[];
+    final storedSessions = [
+      for (final r in rawSessions) StoredContentSession.fromDbRow(r),
+    ];
+    final agg = UsageAggregationService.aggregateDay(
+      dateStr: dateStr,
+      appsByPackage: apps,
+      contentSessions: storedSessions,
+      contentDetectionEnabled: notifPrefs.contentDetectionEnabled,
+    );
+
+    if (agg.categoryMinutesForBudget.isNotEmpty) {
+      await db.saveDailyUsage(dateStr, agg.categoryMinutesForBudget);
+      try {
+        await db.saveDailyAppUsage(
+          dateStr,
+          agg.flatEntries
+              .map((e) => {
+                    LocalDbService.colPackageId: e.packageId,
+                    LocalDbService.colAppName: e.appName,
+                    LocalDbService.colCategory: e.categoryId,
+                    LocalDbService.colCategorySource: e.isContentSplit
+                        ? 'content_detection'
+                        : (apps[e.packageId]?.categorySource ?? 'heuristic'),
+                    LocalDbService.colConfidence: e.confidence ??
+                        (apps[e.packageId]?.categoryConfidence ?? 0.5),
+                    LocalDbService.colMinutesSpent: e.minutesSpent,
+                    LocalDbService.colIsContentSplit: e.isContentSplit ? 1 : 0,
+                    LocalDbService.colSplitSummary: e.splitSummary,
+                    LocalDbService.colLastUsedAt: e.timestamp.toIso8601String(),
+                  })
+              .toList(),
+          replaceForDate: true,
+        );
+      } catch (_) {}
+    }
+
+    return [
+      for (final g in agg.appGroups) g.toParentEntry(dateStr),
+    ];
+  }
+
+  // 3. Final fallback only when OS logs are completely unavailable: historical category totals
   final allRows = await db.getLast30Days();
   final yesterdayRows = allRows
       .where((r) => (r['date'] as String?) == dateStr)
@@ -121,114 +441,40 @@ final yesterdayEntriesProvider =
         (b['minutes_spent'] as int? ?? 0)
             .compareTo(a['minutes_spent'] as int? ?? 0));
 
-  if (yesterdayRows.isNotEmpty) {
-    // SQLite has data — build AppUsageEntry list from category rows
-    return yesterdayRows.map((row) {
-      final catId = row['category'] as String? ?? 'utility';
-      final mins = row['minutes_spent'] as int? ?? 0;
-      final isPositive = catId == 'deep_work' || catId == 'learning';
-      return AppUsageEntry(
-        id: '${catId}_$dateStr',
-        appName: _categoryFriendlyName(catId),
-        packageId: catId,
-        categoryId: catId,
-        minutesSpent: mins,
-        isPositive: isPositive,
-        timestamp: yesterday.copyWith(hour: 23, minute: 59),
-      );
-    }).toList();
-  }
-
-  // ── Step 2: Fallback — fetch directly from Android ────────────────────
-  final logs = await tracker.fetchYesterdayUsage();
-  if (logs.isEmpty) return [];
-
-  // Merge by packageId
-  final merged = <String, UsageLog>{};
-  for (final log in logs) {
-    if (log.durationMinutes <= 0) continue;
-    final existing = merged[log.packageId];
-    if (existing == null) {
-      merged[log.packageId] = log;
-    } else {
-      final laterTime = (log.lastTimeUsed != null &&
-              existing.lastTimeUsed != null &&
-              log.lastTimeUsed!.isAfter(existing.lastTimeUsed!))
-          ? log.lastTimeUsed
-          : existing.lastTimeUsed;
-      merged[log.packageId] = UsageLog(
-        id: existing.id,
-        packageId: existing.packageId,
-        startTime: existing.startTime,
-        endTime: existing.endTime,
-        durationMinutes: existing.durationMinutes + log.durationMinutes,
-        lastTimeUsed: laterTime,
-      );
-    }
-  }
-
-  // Categorise and build entries
-  final entries = <AppUsageEntry>[];
-  final categoryTotals = <String, int>{};
-
-  for (final log in merged.values) {
-    final suggestion = await categorizationService.suggest(
-      appName: _friendlyName(log.packageId),
-      packageId: log.packageId,
-    );
-    final categoryId = suggestion?.suggestedCategory ?? 'utility';
-    final isPositive = categoryId == 'deep_work' || categoryId == 'learning';
-    final displayTime = log.lastTimeUsed ?? yesterday;
-
-    entries.add(AppUsageEntry(
-      id: log.id,
-      appName: _friendlyName(log.packageId),
-      packageId: log.packageId,
-      categoryId: categoryId,
-      minutesSpent: log.durationMinutes,
+  return yesterdayRows.map((row) {
+    final catId = row['category'] as String? ?? 'utility';
+    final mins = row['minutes_spent'] as int? ?? 0;
+    final isPositive = catId == 'deep_work' || catId == 'learning';
+    return AppUsageEntry(
+      id: '${catId}_$dateStr',
+      appName: _categoryFriendlyName(catId),
+      packageId: '',
+      categoryId: catId,
+      minutesSpent: mins,
       isPositive: isPositive,
-      timestamp: displayTime,
-    ));
-
-    categoryTotals[categoryId] =
-        (categoryTotals[categoryId] ?? 0) + log.durationMinutes;
-  }
-
-  // Persist to SQLite so next open uses Step 1 directly
-  if (categoryTotals.isNotEmpty) {
-    await db.saveDailyUsage(dateStr, categoryTotals);
-  }
-
-  entries.sort((a, b) => b.minutesSpent.compareTo(a.minutesSpent));
-  return entries;
+      timestamp: yesterday.copyWith(hour: 23, minute: 59),
+    );
+  }).toList();
 });
 
-/// Hourly usage data for 24h chart (index = hour 0–23, value = minutes).
-/// Fetched live from UsageStatsManager via MethodChannel.
 final hourlyUsageProvider = FutureProvider<List<int>>((ref) async {
   final tracker = ref.watch(usageTrackingServiceProvider);
   return tracker.fetchHourlyBuckets();
 });
 
-/// Per-category minutes spent today (snake_case IDs), computed from live entries.
+/// Single authoritative per-category minutes spent today (Dashboard, Wallets,
+/// Budget checks, Native snapshot) — derived directly from [todayAggregatedUsageProvider].
 final categoryMinutesTodayProvider =
     FutureProvider<Map<String, int>>((ref) async {
-  final entries = await ref.watch(todayEntriesProvider.future);
-  final map = <String, int>{};
-  for (final e in entries) {
-    map[e.categoryId] = (map[e.categoryId] ?? 0) + e.minutesSpent;
-  }
-  return map;
+  final agg = await ref.watch(todayAggregatedUsageProvider.future);
+  return agg.categoryMinutesForBudget;
 });
 
-/// Total minutes used today across all apps.
 final totalMinutesTodayProvider = FutureProvider<int>((ref) async {
-  final entries = await ref.watch(todayEntriesProvider.future);
-  return entries.fold<int>(0, (sum, e) => sum + e.minutesSpent);
+  final agg = await ref.watch(todayAggregatedUsageProvider.future);
+  return agg.totalBudgetSpentMinutes;
 });
 
-/// Last 7 days of daily totals from SQLite — for the Insights bar chart.
-/// Returns a list of 7 ints (minutes), index 0 = 6 days ago, index 6 = today.
 final weeklyDailyTotalsProvider = FutureProvider<List<int>>((ref) async {
   final db = ref.watch(localDbServiceProvider);
   final rows = await db.getLast30Days();
@@ -243,15 +489,13 @@ final weeklyDailyTotalsProvider = FutureProvider<List<int>>((ref) async {
         .difference(DateTime(date.year, date.month, date.day))
         .inDays;
     if (daysAgo >= 0 && daysAgo < 7) {
-      final idx = 6 - daysAgo; // index 6 = today, 0 = 6 days ago
+      final idx = 6 - daysAgo;
       totals[idx] += (row['minutes_spent'] as int? ?? 0);
     }
   }
   return totals;
 });
 
-/// Per-category weekly totals from SQLite — for the Insights category bars.
-/// Keys are snake_case category IDs.
 final weeklyCategoryTotalsProvider =
     FutureProvider<Map<String, int>>((ref) async {
   final db = ref.watch(localDbServiceProvider);
@@ -267,7 +511,6 @@ final weeklyCategoryTotalsProvider =
         .difference(DateTime(date.year, date.month, date.day))
         .inDays;
     if (daysAgo >= 0 && daysAgo < 7) {
-      // Normalize any old display-name keys to snake_case IDs
       final rawCat = row['category'] as String? ?? 'utility';
       final cat = _normalizeCategory(rawCat);
       map[cat] = (map[cat] ?? 0) + (row['minutes_spent'] as int? ?? 0);
@@ -278,8 +521,6 @@ final weeklyCategoryTotalsProvider =
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/// Normalize old display-name categories to snake_case IDs.
-/// Handles any old SQLite data saved with "Deep Work", "Social" etc.
 String _normalizeCategory(String raw) {
   switch (raw.toLowerCase().replaceAll(' ', '_')) {
     case 'deep_work':
@@ -293,12 +534,19 @@ String _normalizeCategory(String raw) {
     case 'utility':
       return 'utility';
     default:
-      // Try stripping spaces: "Deep Work" -> "deep_work"
       return raw.toLowerCase().replaceAll(' ', '_');
   }
 }
 
-/// Converts a package name like `com.instagram.android` to `Instagram`.
+String _labelForLog(dynamic log, {String? fallbackPkg}) {
+  if (log is UsageLog) {
+    final l = log.appLabel?.trim();
+    if (l != null && l.isNotEmpty && l != log.packageId) return l;
+    return _friendlyName(log.packageId);
+  }
+  return _friendlyName(fallbackPkg ?? '');
+}
+
 String _friendlyName(String packageId) {
   const known = {
     'com.instagram.android': 'Instagram',
@@ -318,6 +566,11 @@ String _friendlyName(String packageId) {
     'com.samsung.android.gallery3d': 'Gallery',
     'com.android.chrome': 'Chrome',
     'org.mozilla.firefox': 'Firefox',
+    'com.brave.browser': 'Brave',
+    'com.microsoft.emmx': 'Edge',
+    'com.sec.android.app.sbrowser': 'Samsung Internet',
+    'com.opera.browser': 'Opera',
+    'com.duckduckgo.mobile.android': 'DuckDuckGo',
     'com.microsoft.teams': 'Teams',
     'com.slack': 'Slack',
     'com.discord': 'Discord',
@@ -343,7 +596,6 @@ String _friendlyName(String packageId) {
   };
   if (known.containsKey(packageId)) return known[packageId]!;
 
-  // Fallback: extract last segment and capitalise
   final parts = packageId.split('.');
   if (parts.isNotEmpty) {
     final last = parts.last;
@@ -352,8 +604,6 @@ String _friendlyName(String packageId) {
   return packageId;
 }
 
-/// Converts a snake_case category ID to a human-readable display name.
-/// Used when SQLite rows contain category-level aggregates (not per-app data).
 String _categoryFriendlyName(String catId) {
   return switch (catId) {
     'deep_work' => 'Deep Work',
