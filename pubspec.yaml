@@ -12,35 +12,20 @@ dependencies:
 
   # State Management
   flutter_riverpod: ^2.6.1
-  riverpod_annotation: ^2.6.1
 
   # Navigation
   go_router: ^15.1.2
 
-  # Firebase
+  # Firebase Auth (Google Sign-In + Email/Password)
   firebase_core: ^3.12.1
   firebase_auth: ^5.5.1
-  cloud_firestore: ^5.6.5
   google_sign_in: ^6.2.2
-
-  # Charts
-  fl_chart: ^0.70.2
-
-  # Data models
-  freezed_annotation: ^2.4.4
-  json_annotation: ^4.9.0
-
-  # Typography
-  google_fonts: ^6.2.1
 
   # Permissions
   permission_handler: ^11.3.1
 
   # Local storage
   shared_preferences: ^2.3.4
-
-  # UUID generation
-  uuid: ^4.5.1
 
   # Date formatting
   intl: ^0.19.0
@@ -60,14 +45,6 @@ dependencies:
   # Background usage sync every 15 minutes
   workmanager: ^0.6.0
 
-  # Prevent OEM (Samsung/Xiaomi) from killing the background tracker
-  disable_battery_optimization: ^1.1.2
-
-  # Draw hard-nudge overlay ON TOP of distracting apps
-  system_alert_window: ^2.0.11
-
-  cupertino_icons: ^1.0.8
-  path_provider: ^2.1.6
   flutter_svg: ^2.3.0
 
 dev_dependencies:

@@ -2,9 +2,6 @@ allprojects {
     repositories {
         google()
         mavenCentral()
-        // jcenter() mirror — required by disable_battery_optimization v1.1.2
-        // which still declares jcenter() in its own build.gradle.
-        maven { url = uri("https://jcenter.bintray.com") }
     }
 }
 

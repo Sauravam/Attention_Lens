@@ -28,10 +28,6 @@
 # Flutter Local Notifications
 -keep class com.dexterous.** { *; }
 
-# System Alert Window
--keep class com.tl.systemalertwindow.** { *; }
--dontwarn com.tl.systemalertwindow.**
-
 # Shared Preferences
 -keep class androidx.preference.** { *; }
 
