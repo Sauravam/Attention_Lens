@@ -49,3 +49,19 @@ ml_training/.venv/
 ml_training/data/raw/
 ml_training/__pycache__/
 **/__pycache__/
+
+# Local temp, IDE, build & release artifacts
+.tmp/
+*.apk
+*.aab
+**/build/
+/build/symbols/
+
+# Signing keys & local secrets (never commit)
+key.properties
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*service-account*.json
+.env
+.env.*

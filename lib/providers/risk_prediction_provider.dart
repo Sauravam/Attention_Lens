@@ -96,14 +96,6 @@ int _riskRank(String level) {
 
 // ── Outlier toggle ────────────────────────────────────────────────────────────
 
-/// Whether today has been marked as an outlier in SQLite.
-/// An outlier day is excluded from the EMA baseline calculation.
-final todayIsOutlierProvider = FutureProvider<bool>((ref) async {
-  final db = ref.watch(localDbServiceProvider);
-  final today = DateTime.now().toIso8601String().substring(0, 10);
-  return db.isDayOutlier(today);
-});
-
 /// Notifier that toggles today's outlier flag in SQLite and
 /// invalidates the risk cache so the next prediction uses updated history.
 class OutlierNotifier extends StateNotifier<AsyncValue<bool>> {
@@ -135,14 +127,3 @@ final outlierNotifierProvider =
   final risk = ref.watch(riskPredictionServiceProvider);
   return OutlierNotifier(db, risk);
 });
-
-// ── Legacy stub provider (kept for backwards compat) ─────────────────────────
-
-class RiskPredictionNotifier extends StateNotifier<RiskPrediction?> {
-  RiskPredictionNotifier() : super(null);
-  void clearRisk() => state = null;
-}
-
-final riskPredictionProvider =
-    StateNotifierProvider<RiskPredictionNotifier, RiskPrediction?>(
-        (ref) => RiskPredictionNotifier());

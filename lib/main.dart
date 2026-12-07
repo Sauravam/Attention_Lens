@@ -2,9 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:system_alert_window/system_alert_window.dart';
 import 'firebase_options.dart';
 import 'router/app_router.dart';
 import 'theme/app_theme.dart';
@@ -28,113 +26,8 @@ import 'providers/nudge_provider.dart';
 import 'providers/permission_provider.dart';
 import 'providers/timer_provider.dart';
 
-/// Entrypoint spawned by `system_alert_window` (`SystemAlertWindowPlugin`).
-@pragma('vm:entry-point')
-void overlayMain() {
-  WidgetsFlutterBinding.ensureInitialized();
-  runApp(const _HardNudgeOverlayApp());
-}
-
-class _HardNudgeOverlayApp extends StatefulWidget {
-  const _HardNudgeOverlayApp();
-
-  @override
-  State<_HardNudgeOverlayApp> createState() => _HardNudgeOverlayAppState();
-}
-
-class _HardNudgeOverlayAppState extends State<_HardNudgeOverlayApp> {
-  String _title = 'Budget Alert';
-  String _body = 'Your attention budget limit has been reached.';
-
-  @override
-  void initState() {
-    super.initState();
-    SystemAlertWindow.overlayListener.listen((event) {
-      if (!mounted) return;
-      if (event is Map) {
-        setState(() {
-          _title = event['title']?.toString() ?? _title;
-          _body = event['body']?.toString() ?? _body;
-        });
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      home: Material(
-        color: Colors.transparent,
-        child: Container(
-          margin: const EdgeInsets.all(8),
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF4F4F0),
-            border: Border.all(color: Colors.black, width: 2.5),
-            boxShadow: const [
-              BoxShadow(color: Colors.black, offset: Offset(4, 4)),
-            ],
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 14,
-                        color: Colors.black,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _body,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Colors.black87,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFFF90E8),
-                  foregroundColor: Colors.black,
-                  shape: const RoundedRectangleBorder(),
-                  side: const BorderSide(color: Colors.black, width: 2),
-                ),
-                onPressed: () {
-                  SystemAlertWindow.closeSystemWindow(
-                    prefMode: SystemWindowPrefMode.OVERLAY,
-                  );
-                },
-                child: const Text(
-                  'OK',
-                  style: TextStyle(fontWeight: FontWeight.w800),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  GoogleFonts.config.allowRuntimeFetching = false;
 
   final results = await Future.wait([
     Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform),

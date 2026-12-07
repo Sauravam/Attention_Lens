@@ -9,7 +9,6 @@ import '../services/suggestion_engine.dart';
 import 'budget_provider.dart';
 import 'coaching_provider.dart';
 import 'notification_prefs_provider.dart';
-import 'risk_prediction_provider.dart';
 import 'usage_provider.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -49,7 +48,6 @@ class NudgeState {
 
 class NudgeNotifier extends StateNotifier<NudgeState> {
   final Ref _ref;
-  static const EquivalentActivityService _equiv = EquivalentActivityService();
 
   NudgeNotifier(this._ref) : super(const NudgeState()) {
     _loadHistory();
@@ -64,121 +62,11 @@ class NudgeNotifier extends StateNotifier<NudgeState> {
     } catch (_) {}
   }
 
-  Future<void> checkForNudges() async {
-    final prefs = _ref.read(notificationPrefsProvider);
-    if (!prefs.masterNudgesEnabled) return;
-
-    final cats = _ref.read(categoriesProvider);
-    final warnFraction = (prefs.warningThresholdPercent.clamp(50, 100)) / 100.0;
-
-    for (final cat in cats) {
-      if (!BudgetRulesService.isOverdrawnEnforcedCategory(
-        cat.id,
-        cat.allocatedMinutes,
-      )) {
-        continue;
-      }
-      final overBudget = BudgetRulesService.isCategoryOverdrawn(
-        categoryId: cat.id,
-        spentMinutes: cat.spentMinutes,
-        budgetMinutes: cat.allocatedMinutes,
-      );
-
-      if (overBudget && prefs.budgetAlerts) {
-        if (!state.hasPendingHard) {
-          final over = (cat.spentMinutes - cat.allocatedMinutes).clamp(0, 9999);
-          final risk = _ref.read(categoryRiskProvider(cat.id)).valueOrNull;
-          final event = NudgeEvent(
-            id: DateTime.now().millisecondsSinceEpoch.toString(),
-            trigger: 'overspend',
-            categoryId: cat.id,
-            overspendMinutes: over,
-            severity: 'hard',
-            equivalentActivity: _equiv.forMinutes(over),
-            deliveredAt: DateTime.now(),
-            riskLevel: risk?.riskLevel ?? 'high',
-            reasoningText: risk?.reasoning ??
-                'Overspent ${cat.name} budget by ${over}m today.',
-            suggestionId: risk?.suggestionId,
-          );
-          await recordNudgeEvent(event);
-          state = state.copyWith(
-            hasPendingHard: true,
-            pendingCategoryId: cat.id,
-          );
-        }
-        return;
-      } else if (cat.allocatedMinutes > 0 &&
-          (cat.spentMinutes / cat.allocatedMinutes) >= warnFraction &&
-          prefs.contextualNudges) {
-        if (!state.hasPendingSoft) {
-          final pct = cat.spentMinutes / cat.allocatedMinutes;
-          final risk = _ref.read(categoryRiskProvider(cat.id)).valueOrNull;
-          final event = NudgeEvent(
-            id: DateTime.now().millisecondsSinceEpoch.toString(),
-            trigger: 'near_limit',
-            categoryId: cat.id,
-            overspendMinutes: 0,
-            severity: 'soft',
-            deliveredAt: DateTime.now(),
-            riskLevel: risk?.riskLevel ?? 'medium',
-            reasoningText: risk?.reasoning ??
-                'Used ${(pct * 100).round()}% of ${cat.name} budget.',
-            suggestionId: risk?.suggestionId,
-          );
-          await recordNudgeEvent(event);
-          state = state.copyWith(
-            hasPendingSoft: true,
-            pendingCategoryId: cat.id,
-          );
-        }
-        return;
-      }
-    }
-  }
-
   Future<void> recordNudgeEvent(NudgeEvent event) async {
     state = state.copyWith(recentNudges: [event, ...state.recentNudges]);
     try {
       await _ref.read(localDbServiceProvider).saveNudgeEvent(event);
     } catch (_) {}
-  }
-
-  Future<void> recordNudgeAction(String eventId, String userAction, {
-    String? categoryId,
-    String? suggestionId,
-  }) async {
-    state = state.copyWith(
-      recentNudges: [
-        for (final e in state.recentNudges)
-          if (e.id == eventId) e.copyWith(userAction: userAction) else e,
-      ],
-    );
-    try {
-      await _ref
-          .read(localDbServiceProvider)
-          .updateNudgeEventAction(eventId, userAction);
-      if (categoryId != null && suggestionId != null) {
-        await _ref.read(suggestionEngineProvider).recordFeedback(
-              categoryId: categoryId,
-              suggestionId: suggestionId,
-              userAction: userAction,
-            );
-      }
-    } catch (_) {}
-  }
-
-  void dismissNudge() {
-    state = state.copyWith(
-      hasPendingHard: false,
-      hasPendingSoft: false,
-      pendingCategoryId: null,
-    );
-  }
-
-  void updatePreference(NotificationPreferences prefs) {
-    state = state.copyWith(preferences: prefs);
-    _ref.read(notificationPrefsProvider.notifier).update(prefs);
   }
 }
 
