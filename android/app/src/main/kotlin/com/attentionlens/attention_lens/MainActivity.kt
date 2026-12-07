@@ -78,8 +78,16 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        RuntimeSafetyResolver.clearSelfOAuthGrace()
+        PaymentModeManager.requestTileRefresh(this)
         cachedPermBundleAtMs = 0L
         emitPermissionChangeEvent()
+    }
+
+    override fun onPause() {
+        // Protect Google Sign-In / Credential Manager / Custom Tabs opened from Attention Lens.
+        RuntimeSafetyResolver.markSelfOAuthFlowStarted()
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -464,6 +472,7 @@ class MainActivity : FlutterActivity() {
                 }
                 "getNativeHealth" -> {
                     val overlayGranted = Settings.canDrawOverlays(this)
+                    val payStatus = PaymentModeManager.getStatus(this)
                     result.success(
                         mapOf(
                             "lastHeartbeatMs" to NativeSnapshotStore.getLastHeartbeatMs(this),
@@ -471,8 +480,43 @@ class MainActivity : FlutterActivity() {
                             "accessibilityActive" to (AttentionAccessibilityService.instance != null),
                             "accessibilityEnabled" to AttentionAccessibilityService.isServiceEnabled(this),
                             "overlayGranted" to overlayGranted,
+                            "protectionMode" to payStatus.protectionMode,
+                            "isPaymentModeActive" to payStatus.isPaymentModeActive,
+                            "anyOverlayShowing" to SingleOverlayCoordinator.isAnyOverlayShowing(),
+                            "overlayOwner" to SingleOverlayCoordinator.currentOwner().name,
+                            "lastSafetyGateReason" to AttentionAccessibilityService.lastSafetyGateReason,
                         )
                     )
+                }
+                "getPaymentModeStatus" -> {
+                    result.success(paymentStatusMap(PaymentModeManager.getStatus(this)))
+                }
+                "enablePaymentMode" -> {
+                    val durMin = call.argument<Int>("durationMinutes")
+                    val src = call.argument<String>("source") ?: "app"
+                    val status = PaymentModeManager.enablePaymentMode(
+                        context = this,
+                        durationMinutes = durMin,
+                        source = src,
+                    )
+                    result.success(paymentStatusMap(status))
+                }
+                "disablePaymentMode" -> {
+                    val src = call.argument<String>("source") ?: "app"
+                    val status = PaymentModeManager.disablePaymentMode(this, source = src)
+                    result.success(paymentStatusMap(status))
+                }
+                "setOperatingMode" -> {
+                    val mode = call.argument<String>("mode") ?: ProtectionMode.FULL
+                    val src = call.argument<String>("source") ?: "app"
+                    val status = PaymentModeManager.setOperatingMode(this, mode, source = src)
+                    result.success(paymentStatusMap(status))
+                }
+                "getCompatibilityDiagnostics" -> {
+                    permissionExecutor.execute {
+                        val diag = buildCompatibilityDiagnostics()
+                        runOnUiThread { result.success(diag) }
+                    }
                 }
                 "updateContentRules" -> {
                     val keywordsJson = call.argument<String>("keywordsJson")
@@ -1057,11 +1101,95 @@ class MainActivity : FlutterActivity() {
 
     private fun tryStartActivity(intent: Intent): Boolean {
         return try {
+            RuntimeSafetyResolver.markSelfOAuthFlowStarted()
             startActivity(intent)
             true
         } catch (_: Exception) {
             false
         }
+    }
+
+    private fun paymentStatusMap(s: PaymentModeStatus): Map<String, Any> = mapOf(
+        "isPaymentModeActive" to s.isPaymentModeActive,
+        "protectionMode" to s.protectionMode,
+        "previousMode" to s.previousMode,
+        "untilMs" to s.untilMs,
+        "usedToday" to s.usedToday,
+        "remainingToday" to s.remainingToday,
+        "maxPerDay" to s.maxPerDay,
+        "capped" to s.capped,
+    )
+
+    private fun buildCompatibilityDiagnostics(): Map<String, Any?> {
+        val now = System.currentTimeMillis()
+        val payStatus = PaymentModeManager.getStatus(this, now)
+        val signals = RuntimeSafetyResolver.collectSignals(this, nowMs = now)
+
+        val knownSidebarsPresent = listOf(
+            "com.vivo.upslide",
+            "com.vivo.floatingball",
+            "com.vivo.smartmultiwindow",
+            "com.vivo.gamecube",
+            "com.samsung.android.app.cocktailbarservice",
+            "com.miui.securitycenter",
+            "com.coloros.smartsidebar",
+            "com.oplus.smartsidebar",
+            "com.motorola.sidebar",
+        ).filter { pkg ->
+            try {
+                packageManager.getPackageInfo(pkg, 0)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        var upiHandlerCount = 0
+        try {
+            val upiIntent = Intent(Intent.ACTION_VIEW, Uri.parse("upi://pay?pa=test@upi"))
+            upiHandlerCount = packageManager.queryIntentActivities(upiIntent, 0).size
+        } catch (_: Exception) {}
+
+        var nfcPaymentServiceCount = 0
+        try {
+            nfcPaymentServiceCount = packageManager.queryIntentServices(
+                Intent("android.nfc.cardemulation.action.HOST_APDU_SERVICE"),
+                0,
+            ).size
+        } catch (_: Exception) {}
+
+        return mapOf(
+            "generatedAtIso" to SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }.format(Date(now)),
+            "deviceManufacturer" to (Build.MANUFACTURER ?: ""),
+            "deviceBrand" to (Build.BRAND ?: ""),
+            "deviceModel" to (Build.MODEL ?: ""),
+            "androidRelease" to (Build.VERSION.RELEASE ?: ""),
+            "sdkInt" to Build.VERSION.SDK_INT,
+            "protectionMode" to payStatus.protectionMode,
+            "isPaymentModeActive" to payStatus.isPaymentModeActive,
+            "paymentModeUntilMs" to payStatus.untilMs,
+            "paymentModeUsedToday" to payStatus.usedToday,
+            "paymentModeMaxPerDay" to payStatus.maxPerDay,
+            "accessibilityEnabled" to AttentionAccessibilityService.isServiceEnabled(this),
+            "accessibilityInstanceAlive" to (AttentionAccessibilityService.instance != null),
+            "overlayPermissionGranted" to Settings.canDrawOverlays(this),
+            "usageAccessGranted" to hasUsageStatsPermission(),
+            "exactAlarmsGranted" to AlarmHelper.canScheduleExact(this),
+            "batteryOptimizationExempt" to isBatteryOptimizationIgnored(),
+            "monitorServiceRunning" to AttentionMonitorService.isRunning,
+            "anyOverlayWindowAttached" to SingleOverlayCoordinator.isAnyOverlayShowing(),
+            "activeOverlayOwner" to SingleOverlayCoordinator.currentOwner().name,
+            "lastSafetyGateReason" to AttentionAccessibilityService.lastSafetyGateReason,
+            "financialCooldownActive" to RuntimeSafetyResolver.isInFinancialCooldown(now),
+            "discoveredFinancialAppsCount" to signals.financialPackages.size,
+            "discoveredUpiHandlersCount" to upiHandlerCount,
+            "discoveredNfcPaymentCount" to nfcPaymentServiceCount,
+            "discoveredAccessibilityServicesCount" to signals.accessibilityServicePackages.size,
+            "detectedOemSidebarsPresent" to knownSidebarsPresent,
+            "redacted" to true,
+        )
     }
 
     private fun hasUsageStatsPermission(): Boolean {

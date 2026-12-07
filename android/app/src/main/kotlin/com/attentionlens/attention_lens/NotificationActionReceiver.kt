@@ -9,6 +9,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_DISMISS_HABIT = "com.attentionlens.attention_lens.DISMISS_HABIT"
         const val ACTION_CANCEL_COOLDOWN = "com.attentionlens.attention_lens.CANCEL_PROTECTION_COOLDOWN"
+        const val ACTION_TOGGLE_PAYMENT_MODE = "com.attentionlens.attention_lens.TOGGLE_PAYMENT_MODE"
+        const val ACTION_QUICK_PAUSE_5M = "com.attentionlens.attention_lens.QUICK_PAUSE_5M"
         const val COOLDOWN_ALARM_ID = 9901
         const val COOLDOWN_NOTIFY_ID = 9902
     }
@@ -25,6 +27,42 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 flutterPrefs.edit()
                     .putBoolean("flutter.habit_dismissed_${dateKey}_$windowKey", true)
                     .apply()
+            }
+            ACTION_TOGGLE_PAYMENT_MODE -> {
+                val status = PaymentModeManager.getStatus(context)
+                if (status.isPaymentModeActive) {
+                    val restored = PaymentModeManager.disablePaymentMode(
+                        context = context,
+                        source = "notification_action",
+                    )
+                    if (restored.protectionMode == ProtectionMode.FULL &&
+                        !AttentionAccessibilityService.isServiceEnabled(context)
+                    ) {
+                        try {
+                            context.startActivity(
+                                Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                }
+                            )
+                        } catch (_: Exception) {}
+                    }
+                } else {
+                    PaymentModeManager.enablePaymentMode(
+                        context = context,
+                        durationMinutes = PaymentModePolicy.DEFAULT_DURATION_MINUTES,
+                        source = "notification_action",
+                    )
+                }
+            }
+            ACTION_QUICK_PAUSE_5M -> {
+                SingleOverlayCoordinator.dismissAll("notification_pause_5m")
+                NativeSnapshotStore.activate5MinPause(
+                    context = context,
+                    categoryId = "all",
+                    packageId = "notification",
+                    overspendMinutes = 0,
+                )
+                AttentionAccessibilityService.requestReevaluate()
             }
             ACTION_CANCEL_COOLDOWN -> {
                 val flutterPrefs = context.getSharedPreferences(

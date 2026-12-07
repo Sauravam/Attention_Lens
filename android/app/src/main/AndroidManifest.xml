@@ -89,6 +89,18 @@
                 android:resource="@xml/accessibility_service_config"/>
         </service>
 
+        <!-- Quick Settings Tile to toggle 15-minute Payment mode or resume protection -->
+        <service
+            android:name=".AttentionProtectionTileService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="Payment Mode"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- Exact alarm receiver for pre-exhaustion, habit prevention, and coach notifications -->
         <receiver
             android:name=".ExactAlarmReceiver"

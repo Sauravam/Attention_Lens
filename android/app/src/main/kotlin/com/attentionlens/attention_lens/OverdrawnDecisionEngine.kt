@@ -191,6 +191,7 @@ data class BlockedWindowDecision(
     val unfinishedDeepWorkMinutes: Int,
     val unfinishedLearningMinutes: Int,
     val windowBounds: WindowBounds?,
+    val isSplitOrPartial: Boolean = false,
 )
 
 data class OverlayEvaluationResult(
@@ -199,6 +200,7 @@ data class OverlayEvaluationResult(
     val blockedTargets: List<BlockedWindowDecision>,
     val activeCategoriesForAccounting: Set<String>,
     val activePackagesForAccounting: Set<String> = emptySet(),
+    val gateReason: String? = null,
 )
 
 object NativeEquivalentActivity {
@@ -526,7 +528,12 @@ class OverdrawnDecisionEngine(
         fun lookupCurated(packageId: String): String? =
             curatedCatalog[packageId.trim().lowercase(Locale.US)]
 
-        fun fallbackCategoryForPackage(packageId: String): String {
+        /**
+         * Resolves known non-utility category prefixes explicitly. Unknown/uncategorized
+         * packages return null here so enforcement NEVER invents a default category to
+         * cover unknown apps or OS panels.
+         */
+        fun explicitKnownCategory(packageId: String): String? {
             curatedCatalog[packageId.trim().lowercase(Locale.US)]?.let { return it }
             val lower = packageId.lowercase(Locale.US)
             return when {
@@ -593,9 +600,13 @@ class OverdrawnDecisionEngine(
                     lower.startsWith("com.microsoft.teams") ||
                     lower.startsWith("com.microsoft.office") -> "deep_work"
 
-                else -> "utility"
+                else -> null
             }
         }
+
+        /** Analytics/UsageStats fallback category (never used for enforcement gating). */
+        fun fallbackCategoryForPackage(packageId: String): String =
+            explicitKnownCategory(packageId) ?: "utility"
     }
 
     val spendAccumulator = LiveSpendAccumulator()
@@ -606,12 +617,15 @@ class OverdrawnDecisionEngine(
         packageId: String,
         dynamicLauncherPackage: String? = null,
         osRoleExemptPackages: Set<String> = emptySet(),
+        financialPackages: Set<String> = emptySet(),
     ): Boolean {
         val pkg = packageId.trim()
         if (pkg.isEmpty()) return true
         if (pkg == selfPackageName) return true
         if (!dynamicLauncherPackage.isNullOrEmpty() && pkg == dynamicLauncherPackage) return true
         if (osRoleExemptPackages.contains(pkg)) return true
+        if (NeverBlockCatalog.isNeverBlockPackage(pkg)) return true
+        if (FinancialAppsCatalog.isFinancialPackage(pkg, financialPackages)) return true
         val lower = pkg.lowercase(Locale.US)
         if (lower == "android" ||
             lower.contains("dialer") ||
@@ -621,9 +635,11 @@ class OverdrawnDecisionEngine(
             lower.contains("inputmethod") ||
             lower.contains("keyguard") ||
             lower.contains("permissioncontroller") ||
+            lower.contains("packageinstaller") ||
             lower.contains("biometric") ||
             lower.contains("autofill") ||
             lower.contains("credential") ||
+            lower.contains("accessibility") ||
             lower.contains("deskclock") ||
             lower.contains("alarmclock") ||
             lower.contains("calculator") ||
@@ -740,58 +756,123 @@ class OverdrawnDecisionEngine(
         contentCategoryResolver: (String) -> String? = { null },
         screenBounds: WindowBounds? = null,
     ): OverlayEvaluationResult {
+        val live = visibleWindows.mapIndexed { idx, w ->
+            LiveWindowInfo(
+                packageId = w.packageId,
+                left = w.left,
+                top = w.top,
+                right = w.right,
+                bottom = w.bottom,
+                type = LiveWindowInfo.TYPE_APPLICATION,
+                layer = idx,
+                isActive = true,
+                isFocused = idx == 0,
+            )
+        }
+        return evaluateLiveWindows(
+            liveWindows = live,
+            snapshot = snapshot,
+            todayDate = todayDate,
+            nowMs = nowMs,
+            screenInteractive = screenInteractive,
+            isKeyguardLocked = isKeyguardLocked,
+            safetySignals = RuntimeSafetySignals(
+                roleExemptPackages = snapshot.osRoleExemptPackages,
+                dynamicLauncherPackage = dynamicLauncherPackage,
+            ),
+            contentCategoryResolver = contentCategoryResolver,
+            screenBounds = screenBounds,
+        )
+    }
+
+    /**
+     * Positive enforcement gate backed by live `getWindows()` hierarchy,
+     * safe display insets, runtime platform/role/a11y/financial signals, and
+     * Payment-mode isolation (`v1.7`).
+     */
+    fun evaluateLiveWindows(
+        liveWindows: List<LiveWindowInfo>,
+        snapshot: EnforcementSnapshot,
+        todayDate: String,
+        nowMs: Long,
+        screenInteractive: Boolean,
+        isKeyguardLocked: Boolean,
+        safetySignals: RuntimeSafetySignals = RuntimeSafetySignals(
+            roleExemptPackages = snapshot.osRoleExemptPackages,
+        ),
+        contentCategoryResolver: (String) -> String? = { null },
+        browserSurfaceTextForPkg: (String) -> String? = { null },
+        isSensitiveTextFocused: Boolean = false,
+        screenBounds: WindowBounds? = null,
+        safeInsets: SafeInsets = SafeInsets(),
+        imeTopPx: Int? = null,
+    ): OverlayEvaluationResult {
         spendAccumulator.ensureDate(todayDate)
         if (snapshot.isForDate(todayDate)) {
             spendAccumulator.reconcileSyncedMinutes(todayDate, snapshot.syncedSpentMinutes)
             spendAccumulator.reconcileSyncedPackageMinutes(todayDate, snapshot.syncedPackageMinutes)
         }
 
-        val currentPkgs = visibleWindows.map { it.packageId }.toSet()
+        val currentPkgs = liveWindows.mapNotNull {
+            it.packageId.takeIf { p -> p.isNotBlank() }
+        }.toSet()
         contentPendingSinceMs.keys.retainAll(currentPkgs)
 
-        if (!screenInteractive || isKeyguardLocked || visibleWindows.isEmpty()) {
+        val gate = SystemWindowSafetyGate.evaluate(
+            liveWindows = liveWindows,
+            selfPackageName = selfPackageName,
+            screenInteractive = screenInteractive,
+            isKeyguardLocked = isKeyguardLocked,
+            nowMs = nowMs,
+            screenBounds = screenBounds,
+            signals = safetySignals,
+            snapshotExemptPackages = snapshot.exemptPackages,
+            osRoleExemptPackages = snapshot.osRoleExemptPackages,
+            isSensitiveTextFocused = isSensitiveTextFocused,
+            browserSurfaceTextForPkg = browserSurfaceTextForPkg,
+        )
+        if (!gate.allowEvaluation) {
             return OverlayEvaluationResult(
                 dismissAll = true,
                 waitRecheckDelayMs = null,
                 blockedTargets = emptyList(),
                 activeCategoriesForAccounting = emptySet(),
                 activePackagesForAccounting = emptySet(),
+                gateReason = gate.blockReason,
             )
         }
+
+        val dynLauncher = safetySignals.dynamicLauncherPackage
+        val nonCoreWindows = gate.eligibleAppWindows.filterNot {
+            isCoreSystemEssential(
+                it.packageId,
+                dynLauncher,
+                snapshot.osRoleExemptPackages,
+                safetySignals.financialPackages,
+            )
+        }
+        if (nonCoreWindows.isEmpty()) {
+            return OverlayEvaluationResult(
+                dismissAll = true,
+                waitRecheckDelayMs = null,
+                blockedTargets = emptyList(),
+                activeCategoriesForAccounting = emptySet(),
+                activePackagesForAccounting = emptySet(),
+                gateReason = "only_core_system_windows",
+            )
+        }
+
+        val accountingPackages = nonCoreWindows.map { it.packageId }.toSet()
+        val accountingCategories = mutableSetOf<String>()
 
         if (!snapshot.protectionEnabled || nowMs < snapshot.pauseUntilMs) {
             return OverlayEvaluationResult(
                 dismissAll = true,
                 waitRecheckDelayMs = null,
                 blockedTargets = emptyList(),
-                activeCategoriesForAccounting = emptySet(),
-                activePackagesForAccounting = emptySet(),
-            )
-        }
-
-        val nonCoreWindows = visibleWindows.filterNot {
-            isCoreSystemEssential(
-                it.packageId,
-                dynamicLauncherPackage,
-                snapshot.osRoleExemptPackages,
-            )
-        }
-        val selfFullscreenVisible = screenBounds != null && visibleWindows.any { w ->
-            w.packageId == selfPackageName &&
-                screenBounds.right > screenBounds.left &&
-                screenBounds.bottom > screenBounds.top &&
-                (w.right - w.left).toLong().coerceAtLeast(0L) *
-                (w.bottom - w.top).toLong().coerceAtLeast(0L) * 100L >=
-                (screenBounds.right - screenBounds.left).toLong() *
-                (screenBounds.bottom - screenBounds.top).toLong() * 80L
-        }
-        if (nonCoreWindows.isEmpty() || selfFullscreenVisible) {
-            return OverlayEvaluationResult(
-                dismissAll = true,
-                waitRecheckDelayMs = null,
-                blockedTargets = emptyList(),
-                activeCategoriesForAccounting = emptySet(),
-                activePackagesForAccounting = emptySet(),
+                activeCategoriesForAccounting = accountingCategories,
+                activePackagesForAccounting = accountingPackages,
+                gateReason = if (!snapshot.protectionEnabled) "protection_disabled" else "paused_5m",
             )
         }
 
@@ -801,19 +882,18 @@ class OverdrawnDecisionEngine(
                 snapshot = snapshot,
                 todayDate = todayDate,
                 nowMs = nowMs,
-                dynamicLauncherPackage = dynamicLauncherPackage,
+                dynamicLauncherPackage = dynLauncher,
             )
         }
-        val accountingPackages = nonCoreWindows.map { it.packageId }.toSet()
-        val accountingCategories = mutableSetOf<String>()
 
-        // Allowed non-core apps still count toward category spend unless excluded
+        // Allowed non-core apps still count toward category spend unless excluded.
         for (win in nonCoreWindows) {
-            if (isPackageAllowedNow(win.packageId, snapshot, todayDate, nowMs, dynamicLauncherPackage) &&
+            if (isPackageAllowedNow(win.packageId, snapshot, todayDate, nowMs, dynLauncher) &&
                 !isExcludedFromBudgetNow(win.packageId, snapshot, nowMs)
             ) {
                 val cat = snapshot.packageCategories[win.packageId]
                     ?: lookupCurated(win.packageId)
+                    ?: explicitKnownCategory(win.packageId)
                     ?: fallbackCategoryForPackage(win.packageId)
                 accountingCategories.add(cat)
             }
@@ -826,6 +906,7 @@ class OverdrawnDecisionEngine(
                 blockedTargets = emptyList(),
                 activeCategoriesForAccounting = accountingCategories,
                 activePackagesForAccounting = accountingPackages,
+                gateReason = "all_visible_apps_allowed",
             )
         }
 
@@ -853,18 +934,18 @@ class OverdrawnDecisionEngine(
                     } else {
                         resolvedCategory = snapshot.packageCategories[pkg]
                             ?: lookupCurated(pkg)
-                            ?: fallbackCategoryForPackage(pkg)
+                            ?: explicitKnownCategory(pkg)
                     }
                 } else {
                     resolvedCategory = snapshot.packageCategories[pkg]
                         ?: lookupCurated(pkg)
-                        ?: fallbackCategoryForPackage(pkg)
+                        ?: explicitKnownCategory(pkg)
                 }
             } else {
                 contentPendingSinceMs.remove(pkg)
                 resolvedCategory = snapshot.packageCategories[pkg]
                     ?: lookupCurated(pkg)
-                    ?: fallbackCategoryForPackage(pkg)
+                    ?: explicitKnownCategory(pkg)
             }
 
             if (resolvedCategory == null) continue
@@ -881,14 +962,17 @@ class OverdrawnDecisionEngine(
                 val catName = categoryDisplayNames[resolvedCategory] ?: resolvedCategory
                 val eqText = NativeEquivalentActivity.forMinutes(over)
                 val suggestion = pickSuggestion(resolvedCategory, snapshot.suggestionByCategory)
-                val partialWindowBounds = resolveOverlayBounds(
+                val isSplitOrPartial = isWindowSplitOrPartial(win, isMultiWindow, screenBounds)
+                val boundedBounds = resolveBoundedOverlayBounds(
                     win = win,
-                    isMultiWindow = isMultiWindow,
+                    isSplitOrPartial = isSplitOrPartial,
                     screenBounds = screenBounds,
+                    safeInsets = safeInsets,
+                    imeTopPx = imeTopPx,
                 )
                 blocked.add(
                     BlockedWindowDecision(
-                        windowKey = if (partialWindowBounds != null) "$pkg#${win.left},${win.top}" else pkg,
+                        windowKey = if (isSplitOrPartial) "$pkg#${win.left},${win.top}" else pkg,
                         packageId = pkg,
                         categoryId = resolvedCategory,
                         categoryName = catName,
@@ -899,7 +983,8 @@ class OverdrawnDecisionEngine(
                         suggestion = suggestion,
                         unfinishedDeepWorkMinutes = snapshot.unfinishedGoals["deep_work"] ?: 0,
                         unfinishedLearningMinutes = snapshot.unfinishedGoals["learning"] ?: 0,
-                        windowBounds = partialWindowBounds,
+                        windowBounds = boundedBounds,
+                        isSplitOrPartial = isSplitOrPartial,
                     )
                 )
             }
@@ -911,27 +996,48 @@ class OverdrawnDecisionEngine(
             blockedTargets = blocked,
             activeCategoriesForAccounting = accountingCategories,
             activePackagesForAccounting = accountingPackages,
+            gateReason = if (blocked.isEmpty()) "within_budget_or_uncategorized" else null,
         )
     }
 
-    private fun resolveOverlayBounds(
-        win: VisibleWindowInfo,
+    private fun isWindowSplitOrPartial(
+        win: LiveWindowInfo,
         isMultiWindow: Boolean,
         screenBounds: WindowBounds?,
-    ): WindowBounds? {
-        if (win.right <= win.left || win.bottom <= win.top) return null
-        if (isMultiWindow) {
-            return WindowBounds(win.left, win.top, win.right, win.bottom)
-        }
-        // Handle PiP or partial floating window covering < 85% of display area cleanly
+    ): Boolean {
+        if (win.right <= win.left || win.bottom <= win.top) return false
+        if (win.inPictureInPictureMode || isMultiWindow) return true
         if (screenBounds != null && screenBounds.right > screenBounds.left && screenBounds.bottom > screenBounds.top) {
             val winArea = (win.right - win.left).toLong() * (win.bottom - win.top).toLong()
             val scrArea = (screenBounds.right - screenBounds.left).toLong() * (screenBounds.bottom - screenBounds.top).toLong()
             if (scrArea > 0L && winArea * 100L < scrArea * 85L) {
-                return WindowBounds(win.left, win.top, win.right, win.bottom)
+                return true
             }
         }
-        return null
+        return false
+    }
+
+    private fun resolveBoundedOverlayBounds(
+        win: LiveWindowInfo,
+        isSplitOrPartial: Boolean,
+        screenBounds: WindowBounds?,
+        safeInsets: SafeInsets,
+        imeTopPx: Int?,
+    ): WindowBounds? {
+        val rawWinBounds = if (win.right > win.left && win.bottom > win.top) {
+            WindowBounds(win.left, win.top, win.right, win.bottom)
+        } else {
+            null
+        }
+        if (screenBounds != null && screenBounds.right > screenBounds.left && screenBounds.bottom > screenBounds.top) {
+            return SystemWindowSafetyGate.clampBoundsToSafeArea(
+                targetBounds = rawWinBounds ?: screenBounds,
+                screenBounds = screenBounds,
+                insets = safeInsets,
+                imeTopPx = imeTopPx,
+            )
+        }
+        return if (isSplitOrPartial) rawWinBounds else null
     }
 
     private fun pickSuggestion(categoryId: String, synced: Map<String, String>): String {

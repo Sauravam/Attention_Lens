@@ -39,6 +39,9 @@ class AttentionMonitorService : Service() {
         var isRunning: Boolean = false
             private set
 
+        @Volatile
+        private var activeServiceInstance: AttentionMonitorService? = null
+
         fun startSafely(context: Context) {
             try {
                 val intent = Intent(context, AttentionMonitorService::class.java)
@@ -57,6 +60,11 @@ class AttentionMonitorService : Service() {
                 context.stopService(Intent(context, AttentionMonitorService::class.java))
             } catch (_: Exception) {}
         }
+
+        fun refreshNotificationIfRunning(context: Context) {
+            val svc = activeServiceInstance ?: return
+            svc.postUpdatedForegroundNotification()
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -71,17 +79,21 @@ class AttentionMonitorService : Service() {
     @Volatile
     private var lastTickAtMs = 0L
     @Volatile
-    private var lastDetectedForegroundPkg: String? = null
-    @Volatile
     private var lastFallbackNotifSessionKey: String? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
-                Intent.ACTION_SCREEN_OFF -> {
+                Intent.ACTION_SCREEN_OFF,
+                Intent.ACTION_USER_BACKGROUND -> {
                     screenInteractive = false
                     handler.removeCallbacks(pollRunnable)
                     fallbackOverlay.dismiss("left_app")
+                }
+                Intent.ACTION_PACKAGE_ADDED,
+                Intent.ACTION_PACKAGE_CHANGED,
+                Intent.ACTION_PACKAGE_REMOVED -> {
+                    RuntimeSafetyResolver.invalidate()
                 }
                 Intent.ACTION_SCREEN_ON,
                 Intent.ACTION_USER_PRESENT,
@@ -122,7 +134,10 @@ class AttentionMonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        activeServiceInstance = this
         NotificationChannelsHelper.ensureAllChannels(this)
+        NeverBlockCatalog.ensureLoaded(this)
+        FinancialAppsCatalog.ensureLoaded(this)
         engine = OverdrawnDecisionEngine(packageName)
         fallbackOverlay = BlockOverlayManager(this, useAccessibilityOverlay = false)
 
@@ -137,6 +152,7 @@ class AttentionMonitorService : Service() {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_USER_BACKGROUND)
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(Intent.ACTION_DATE_CHANGED)
@@ -145,6 +161,20 @@ class AttentionMonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(NOTIFICATION_ID, buildMonitorNotification())
+        handler.removeCallbacks(pollRunnable)
+        handler.post(pollRunnable)
+        return START_STICKY
+    }
+
+    private fun postUpdatedForegroundNotification() {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            nm.notify(NOTIFICATION_ID, buildMonitorNotification())
+        } catch (_: Exception) {}
+    }
+
+    private fun buildMonitorNotification(): android.app.Notification {
         val openIntent = Intent(this, MainActivity::class.java)
         val contentPi = PendingIntent.getActivity(
             this,
@@ -153,30 +183,67 @@ class AttentionMonitorService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(
+        val paymentStatus = PaymentModeManager.getStatus(this)
+        val togglePayIntent = Intent(this, NotificationActionReceiver::class.java).apply {
+            action = NotificationActionReceiver.ACTION_TOGGLE_PAYMENT_MODE
+        }
+        val togglePayPi = PendingIntent.getBroadcast(
+            this,
+            7003,
+            togglePayIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val pauseIntent = Intent(this, NotificationActionReceiver::class.java).apply {
+            action = NotificationActionReceiver.ACTION_QUICK_PAUSE_5M
+        }
+        val pausePi = PendingIntent.getBroadcast(
+            this,
+            7004,
+            pauseIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val (title, body, payActionLabel) = when {
+            paymentStatus.isPaymentModeActive -> Triple(
+                "Attention Lens · Payment Mode",
+                "Overlays & Accessibility paused for safe banking/UPI.",
+                "Resume guard",
+            )
+            paymentStatus.protectionMode == ProtectionMode.BASIC -> Triple(
+                "Attention Lens · Basic Mode",
+                "Stats & notifications active (Accessibility off).",
+                "Payment mode 15m",
+            )
+            else -> Triple(
+                "Attention Lens Monitor",
+                "Protecting active attention budgets.",
+                "Payment mode 15m",
+            )
+        }
+
+        return NotificationCompat.Builder(
             this,
             NotificationChannelsHelper.CHANNEL_MONITOR_FGS
         )
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Attention Lens Monitor")
-            .setContentText("Protecting active attention budgets")
+            .setContentTitle(title)
+            .setContentText(body)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(contentPi)
+            .addAction(0, payActionLabel, togglePayPi)
+            .addAction(0, "Pause 5m", pausePi)
             .build()
-
-        startForeground(NOTIFICATION_ID, notification)
-        handler.removeCallbacks(pollRunnable)
-        handler.post(pollRunnable)
-        return START_STICKY
     }
 
     override fun onDestroy() {
         isDestroyed.set(true)
         isRunning = false
+        activeServiceInstance = null
         handler.removeCallbacksAndMessages(null)
         monitorExecutor.shutdownNow()
-        fallbackOverlay.dismiss("left_app")
+        fallbackOverlay.destroy()
         try {
             unregisterReceiver(screenReceiver)
         } catch (_: Exception) {}
@@ -198,6 +265,12 @@ class AttentionMonitorService : Service() {
         lastTickAtMs = now
         tickCount++
 
+        val paymentStatus = PaymentModeManager.getStatus(this, now)
+        if (paymentStatus.isPaymentModeActive) {
+            handler.post { SingleOverlayCoordinator.dismissAll("payment_mode") }
+            return ACCESSIBILITY_ACTIVE_POLL_MS
+        }
+
         val accessibilityActive = AttentionAccessibilityService.isServiceEnabled(this) &&
             AttentionAccessibilityService.instance != null
 
@@ -210,13 +283,27 @@ class AttentionMonitorService : Service() {
             return ACCESSIBILITY_ACTIVE_POLL_MS
         }
 
-        // Accessibility is disabled -> FGS runs Fallback 1 (SYSTEM_ALERT_WINDOW) or Fallback 2 (FSI notif)
+        // Accessibility is disabled -> FGS runs Fallback 1 (SYSTEM_ALERT_WINDOW) or Fallback 2 (notif)
         if (!hasUsagePermission()) {
             handler.post { fallbackOverlay.dismiss("left_app") }
             return FALLBACK_POLL_MS
         }
 
         val activePkg = detectActivePackageViaUsageEvents(now)
+        val signals = RuntimeSafetyResolver.collectSignals(
+            context = this,
+            visiblePackageIds = listOfNotNull(activePkg),
+            nowMs = now,
+        )
+
+        if (!activePkg.isNullOrEmpty() &&
+            FinancialAppsCatalog.isFinancialPackage(activePkg, signals.financialPackages)
+        ) {
+            RuntimeSafetyResolver.noteFinancialAppForeground(activePkg, now)
+            handler.post { SingleOverlayCoordinator.dismissAll("financial_app_fallback") }
+            return FALLBACK_POLL_MS
+        }
+
         val snapshot = NativeSnapshotStore.loadEffectiveSnapshot(this, now)
 
         if (tickCount % USAGE_RECONCILE_EVERY_TICKS == 1) {
@@ -224,21 +311,32 @@ class AttentionMonitorService : Service() {
             engine.spendAccumulator.reconcileSyncedMinutes(today, usmSpend)
         }
 
-        val launcherPkg = NativeSnapshotStore.resolveDefaultLauncherPackage(this)
         val visible = if (!activePkg.isNullOrEmpty()) {
-            listOf(VisibleWindowInfo(activePkg, 0, 0, 0, 0))
+            listOf(
+                LiveWindowInfo(
+                    packageId = activePkg,
+                    left = 0,
+                    top = 0,
+                    right = 0,
+                    bottom = 0,
+                    type = LiveWindowInfo.TYPE_APPLICATION,
+                    layer = 0,
+                    isActive = true,
+                    isFocused = true,
+                )
+            )
         } else {
             emptyList()
         }
 
-        val result = engine.evaluate(
-            visibleWindows = visible,
+        val result = engine.evaluateLiveWindows(
+            liveWindows = visible,
             snapshot = snapshot,
             todayDate = today,
             nowMs = now,
             screenInteractive = screenInteractive,
             isKeyguardLocked = locked,
-            dynamicLauncherPackage = launcherPkg,
+            safetySignals = signals,
             contentCategoryResolver = { pkg -> ActiveWindowRegistry.activeContentCategoryFor(pkg) },
         )
 
@@ -258,23 +356,31 @@ class AttentionMonitorService : Service() {
             updatePreExhaustionProjection(today, now)
         }
 
-        if (result.dismissAll) {
+        if (result.dismissAll || signals.isInFinancialCooldown(now)) {
             lastFallbackNotifSessionKey = null
-            handler.post { fallbackOverlay.dismiss("left_app") }
+            handler.post { fallbackOverlay.dismiss(result.gateReason ?: "left_app") }
             return FALLBACK_POLL_MS
         }
 
         handler.post {
             if (isDestroyed.get()) return@post
-            if (fallbackOverlay.hasOverlayPermission()) {
+            if (fallbackOverlay.hasOverlayPermission() &&
+                paymentStatus.protectionMode != ProtectionMode.PAYMENT_SAFE
+            ) {
                 fallbackOverlay.showTargets(
                     targets = result.blockedTargets,
                     onGoHome = { sendHomeIntent() },
                     onPaused = { monitorExecutor.execute { runMonitorTick() } },
                 )
             } else {
-                // Fallback 2: neither Accessibility nor SYSTEM_ALERT_WINDOW is available
+                // Fallback 2: neither Accessibility nor SYSTEM_ALERT_WINDOW overlay active
                 fallbackOverlay.dismiss("left_app")
+                val prefs = NativeSnapshotStore.prefs(this)
+                if (!prefs.getBoolean("flutter.notif_master_enabled", true) ||
+                    !prefs.getBoolean("flutter.notif_budget_alerts", true)
+                ) {
+                    return@post
+                }
                 val topTarget = result.blockedTargets.firstOrNull() ?: return@post
                 val sessionKey = "${topTarget.packageId}|${topTarget.categoryId}|$today"
                 if (lastFallbackNotifSessionKey != sessionKey) {
@@ -365,11 +471,18 @@ class AttentionMonitorService : Service() {
 
     private fun updatePreExhaustionProjection(dateKey: String, nowMs: Long) {
         if (!hasUsagePermission()) return
+        if (PaymentModeManager.getStatus(this, nowMs).isPaymentModeActive) return
+        if (RuntimeSafetyResolver.isInFinancialCooldown(nowMs)) return
         val prefs = NativeSnapshotStore.prefs(this)
         if (!prefs.getBoolean("flutter.notif_master_enabled", true)) return
         if (!prefs.getBoolean("flutter.notif_budget_alerts", true)) return
 
         val activePkg = detectActivePackageViaUsageEvents(nowMs) ?: return
+        if (FinancialAppsCatalog.isFinancialPackage(activePkg) ||
+            NeverBlockCatalog.isNeverBlockPackage(activePkg)
+        ) {
+            return
+        }
         val snapshot = NativeSnapshotStore.loadEffectiveSnapshot(this, nowMs)
         val cat = ActiveWindowRegistry.activeContentCategoryFor(activePkg)
             ?: snapshot.packageCategories[activePkg]
@@ -425,33 +538,54 @@ class AttentionMonitorService : Service() {
         }
     }
 
+    /**
+     * Resolves the currently active foreground package strictly from fresh UsageEvents
+     * (never carrying stale historical packages across empty queries or missed background events).
+     */
     private fun detectActivePackageViaUsageEvents(nowMs: Long): String? {
         val accPkg = ActiveWindowRegistry.latestActivePackage
         if (!accPkg.isNullOrEmpty() && AttentionAccessibilityService.instance != null) {
-            lastDetectedForegroundPkg = accPkg
             return accPkg
         }
 
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-            ?: return lastDetectedForegroundPkg
-        val start = nowMs - 180_000L
-        val events = usm.queryEvents(start, nowMs) ?: return lastDetectedForegroundPkg
+            ?: return null
+        val start = nowMs - 300_000L
+        val events = usm.queryEvents(start, nowMs) ?: return null
         val event = UsageEvents.Event()
-        var latestPkg: String? = null
+        var latestResumedPkg: String? = null
+        var latestResumedMs = 0L
+        var latestStopPkg: String? = null
+        var latestStopMs = 0L
+
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
-                @Suppress("DEPRECATION") (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND)
-            ) {
-                latestPkg = event.packageName
-            } else if (event.eventType == UsageEvents.Event.SCREEN_NON_INTERACTIVE) {
-                latestPkg = null
+            when (event.eventType) {
+                UsageEvents.Event.ACTIVITY_RESUMED,
+                @Suppress("DEPRECATION") UsageEvents.Event.MOVE_TO_FOREGROUND -> {
+                    latestResumedPkg = event.packageName
+                    latestResumedMs = event.timeStamp
+                }
+                UsageEvents.Event.ACTIVITY_PAUSED,
+                @Suppress("DEPRECATION") UsageEvents.Event.MOVE_TO_BACKGROUND -> {
+                    latestStopPkg = event.packageName
+                    latestStopMs = event.timeStamp
+                }
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+                UsageEvents.Event.KEYGUARD_SHOWN,
+                UsageEvents.Event.DEVICE_SHUTDOWN -> {
+                    latestResumedPkg = null
+                    latestResumedMs = 0L
+                }
             }
         }
-        if (latestPkg != null) {
-            lastDetectedForegroundPkg = latestPkg
+        if (latestResumedPkg.isNullOrEmpty()) return null
+        // UsageStats lag guard: if the latest event shows that app already moved to background,
+        // or the last resume is older than our active window, do not guess a stale foreground app.
+        if (latestStopPkg == latestResumedPkg && latestStopMs >= latestResumedMs) {
+            return null
         }
-        return lastDetectedForegroundPkg
+        return latestResumedPkg
     }
 
     private fun computeTodayUsageStatsSpend(snapshot: EnforcementSnapshot): Map<String, Int> {

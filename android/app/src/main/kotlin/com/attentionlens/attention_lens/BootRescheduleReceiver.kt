@@ -21,10 +21,12 @@ class BootRescheduleReceiver : BroadcastReceiver() {
                 "FlutterSharedPreferences",
                 Context.MODE_PRIVATE
             )
+            PaymentModeManager.getStatus(context)
             val protectionEnabled = flutterPrefs.getBoolean("flutter.protection_master_enabled", true)
             if (protectionEnabled && flutterPrefs.getBoolean("flutter.notif_fg_monitor_enabled", true)) {
                 AttentionMonitorService.startSafely(context)
             }
+            PaymentModeManager.requestTileRefresh(context)
             AttentionAccessibilityService.requestReevaluate()
         }
     }

@@ -31,18 +31,26 @@ import androidx.core.view.WindowInsetsCompat
 import kotlin.math.max
 
 /**
- * Native Kotlin Neubrutalist overlay renderer (`v1.4`) supporting:
+ * Native Kotlin Neubrutalist overlay renderer (`v1.7`):
  * - Primary path: `TYPE_ACCESSIBILITY_OVERLAY` (requires only Accessibility Service)
  * - Fallback path: `TYPE_APPLICATION_OVERLAY` (when `Settings.canDrawOverlays` is granted)
- * - Multi-window split-screen/PiP slots + safe WindowInsets/display-cutout handling
- * - Single centered scrollable card (`min(92% width, 420dp)`), >= 48dp touch targets
- * - Reuses inflated hierarchy across openings with crisp 130ms alpha fade-in
- * - Intercepts Back key to trigger Go Home on full-screen overlays (no outside-tap dismiss)
+ * - Coordinates via [SingleOverlayCoordinator] so strictly ONE overlay path ever attaches
+ * - Always bounded inside [BlockedWindowDecision.windowBounds] / safe display insets
+ *   (status bar, nav bar, cutouts & gesture edges remain untouched and interactive)
  */
 class BlockOverlayManager(
     private val context: Context,
     private val useAccessibilityOverlay: Boolean = true,
 ) {
+    private val owner = if (useAccessibilityOverlay) {
+        SingleOverlayCoordinator.Owner.ACCESSIBILITY
+    } else {
+        SingleOverlayCoordinator.Owner.MONITOR_FALLBACK
+    }
+
+    init {
+        SingleOverlayCoordinator.register(owner, this)
+    }
     companion object {
         const val MAX_PAUSES_PER_DAY = OverdrawnDecisionEngine.MAX_PAUSES_PER_DAY
         private const val HOLD_DURATION_MS = 1500L
@@ -150,10 +158,19 @@ class BlockOverlayManager(
         onPaused: () -> Unit = {},
     ) {
         runOnMain {
-            // Never draw over Attention Lens itself.
-            val safeTargets = targets.filterNot { it.packageId == context.packageName }
+            // Never draw over Attention Lens itself or never-block OS/financial apps.
+            val safeTargets = targets.filterNot {
+                it.packageId == context.packageName ||
+                    NeverBlockCatalog.isNeverBlockPackage(it.packageId) ||
+                    FinancialAppsCatalog.isFinancialPackage(it.packageId)
+            }
             if (!hasOverlayPermission() || safeTargets.isEmpty()) {
                 dismissAllInternal("left_app")
+                return@runOnMain
+            }
+
+            if (!SingleOverlayCoordinator.claimOwnership(owner, safeTargets.firstOrNull()?.packageId)) {
+                dismissAllInternal("superseded")
                 return@runOnMain
             }
 
@@ -166,9 +183,9 @@ class BlockOverlayManager(
             for (decision in safeTargets) {
                 val (usedPauses, _) = getPauseState(context)
                 val dark = isDarkTheme()
-                val bounds = decision.windowBounds
-                val isSplit = bounds != null
-                val boundsSig = bounds?.let { "${it.left},${it.top},${it.right},${it.bottom}" } ?: "full"
+                val isSplit = decision.isSplitOrPartial
+                val bounds = decision.windowBounds ?: computeSafeFallbackScreenBounds()
+                val boundsSig = "${bounds.left},${bounds.top},${bounds.right},${bounds.bottom}|$isSplit"
                 val (viewportW, viewportH) = currentViewportSize(bounds)
                 val layoutSig = "${decision.windowKey}|${decision.categoryId}|$boundsSig|$usedPauses|$dark|$viewportW|$viewportH"
 
@@ -190,6 +207,7 @@ class BlockOverlayManager(
 
                 addOrReuseOverlayWindow(
                     decision = decision,
+                    boundedRect = bounds,
                     layoutSig = layoutSig,
                     usedPauses = usedPauses,
                     isDark = dark,
@@ -207,6 +225,14 @@ class BlockOverlayManager(
         runOnMain { dismissAllInternal(reason) }
     }
 
+    fun destroy() {
+        SingleOverlayCoordinator.unregister(owner)
+        runOnMain {
+            dismissAllInternal("service_destroyed")
+            parkedReusableHolder = null
+        }
+    }
+
     private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             block()
@@ -216,9 +242,36 @@ class BlockOverlayManager(
     }
 
     private fun dismissAllInternal(reason: String) {
+        val lastPkg = activeOverlays.values.firstOrNull()?.decision?.packageId
         val keys = activeOverlays.keys.toList()
         for (k in keys) {
             dismissKeyInternal(k, reason)
+        }
+        SingleOverlayCoordinator.noteDismissed(owner, lastPkg)
+    }
+
+    private fun computeSafeFallbackScreenBounds(): WindowBounds {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val metrics = wm.currentWindowMetrics
+            val b = metrics.bounds
+            val ins = metrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or
+                    WindowInsets.Type.displayCutout() or
+                    WindowInsets.Type.systemGestures()
+            )
+            SystemWindowSafetyGate.clampBoundsToSafeArea(
+                targetBounds = WindowBounds(b.left, b.top, b.right, b.bottom),
+                screenBounds = WindowBounds(b.left, b.top, b.right, b.bottom),
+                insets = SafeInsets(ins.left, ins.top, ins.right, ins.bottom),
+            ) ?: WindowBounds(b.left, b.top, b.right, b.bottom)
+        } else {
+            val pt = Point()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealSize(pt)
+            val dp = context.resources.displayMetrics.density
+            val topPad = (28 * dp).toInt()
+            val botPad = (48 * dp).toInt()
+            WindowBounds(0, topPad, pt.x, max(topPad + 120, pt.y - botPad))
         }
     }
 
@@ -295,6 +348,7 @@ class BlockOverlayManager(
 
     private fun addOrReuseOverlayWindow(
         decision: BlockedWindowDecision,
+        boundedRect: WindowBounds,
         layoutSig: String,
         usedPauses: Int,
         isDark: Boolean,
@@ -305,53 +359,38 @@ class BlockOverlayManager(
         onPaused: () -> Unit,
     ) {
         val layoutType = when {
-            useAccessibilityOverlay && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ->
+            useAccessibilityOverlay ->
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-            !useAccessibilityOverlay && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ->
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ->
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else -> @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_SYSTEM_ALERT
         }
 
-        val bounds = decision.windowBounds
-        // Fullscreen overlays intercept Back key (= Go Home); partial split windows keep NOT_FOCUSABLE
-        // so the sibling split-screen study/work app keeps keyboard focus.
-        val flags = if (bounds != null) {
+        // Always attach within the enforced window's safe inset-trimmed rectangle so status bar,
+        // navigation bar, display cutouts, system edge gestures, and floating a11y buttons are
+        // never obscured and touches outside bounds pass through cleanly.
+        val flags = if (isSplitOrPartial) {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         } else {
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         }
 
-        val params = if (bounds != null) {
-            WindowManager.LayoutParams(
-                bounds.right - bounds.left,
-                bounds.bottom - bounds.top,
-                bounds.left,
-                bounds.top,
-                layoutType,
-                flags,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-            }
-        } else {
-            WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
-                layoutType,
-                flags,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.CENTER
-                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
-            }
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            params.layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        val winW = max(1, boundedRect.right - boundedRect.left)
+        val winH = max(1, boundedRect.bottom - boundedRect.top)
+        val params = WindowManager.LayoutParams(
+            winW,
+            winH,
+            boundedRect.left,
+            boundedRect.top,
+            layoutType,
+            flags,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
         }
 
         val dp = context.resources.displayMetrics.density
@@ -897,7 +936,7 @@ class BlockOverlayManager(
                 }
             }
 
-            holder.pauseContainer.setOnTouchListener { _, ev ->
+            holder.pauseContainer.setOnTouchListener { v, ev ->
                 when (ev.action) {
                     MotionEvent.ACTION_DOWN -> {
                         holdStart = System.currentTimeMillis()
@@ -908,6 +947,9 @@ class BlockOverlayManager(
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         handler.removeCallbacks(tickRunnable)
+                        if (ev.action == MotionEvent.ACTION_UP) {
+                            v.performClick()
+                        }
                         if (!triggered) {
                             holder.pauseFillView.layoutParams =
                                 (holder.pauseFillView.layoutParams as FrameLayout.LayoutParams).apply {

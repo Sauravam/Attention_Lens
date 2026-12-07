@@ -90,6 +90,10 @@ flutter:
     - assets/content_rules.json
     # Versioned default allowed essentials & OEM packages
     - assets/allowed_defaults.json
+    # Versioned system/sidebar/auth never-block safety catalog
+    - assets/never_block.json
+    # Versioned banking, UPI, wallet & authenticator exemption catalog
+    - assets/financial_apps.json
 
   fonts:
     - family: SpaceGrotesk

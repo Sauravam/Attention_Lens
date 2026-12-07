@@ -11,6 +11,7 @@ object ActiveWindowRegistry {
     var latestActivePackage: String? = null
 
     private val activeContentCategories = ConcurrentHashMap<String, String>()
+    private val browserSurfaceHints = ConcurrentHashMap<String, String>()
 
     fun setActiveContentCategory(packageId: String, categoryId: String?) {
         if (categoryId.isNullOrEmpty()) {
@@ -23,8 +24,20 @@ object ActiveWindowRegistry {
     fun activeContentCategoryFor(packageId: String): String? =
         activeContentCategories[packageId]
 
+    fun setBrowserSurfaceHint(packageId: String, surfaceHint: String?) {
+        if (surfaceHint.isNullOrBlank()) {
+            browserSurfaceHints.remove(packageId)
+        } else {
+            browserSurfaceHints[packageId] = surfaceHint
+        }
+    }
+
+    fun browserSurfaceHintFor(packageId: String): String? =
+        browserSurfaceHints[packageId]
+
     fun clear() {
         latestActivePackage = null
         activeContentCategories.clear()
+        browserSurfaceHints.clear()
     }
 }

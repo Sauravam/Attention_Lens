@@ -29,6 +29,10 @@ class ExactAlarmReceiver : BroadcastReceiver() {
         AlarmHelper.removePendingAlarm(context, alarmId)
 
         val flutterPrefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        if (alarmType == "payment_mode_resume") {
+            PaymentModeManager.handleAutoResumeAlarm(context)
+            return
+        }
         if (alarmType == "protection_cooldown") {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.cancel(NotificationActionReceiver.COOLDOWN_NOTIFY_ID)
@@ -47,6 +51,10 @@ class ExactAlarmReceiver : BroadcastReceiver() {
         } else {
             if (!flutterPrefs.getBoolean("flutter.notif_master_enabled", true)) return
             if (isQuietNow(flutterPrefs)) return
+            val status = PaymentModeManager.getStatus(context)
+            if (status.isPaymentModeActive || RuntimeSafetyResolver.isInFinancialCooldown()) {
+                return
+            }
         }
 
         when (alarmType) {
