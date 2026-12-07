@@ -376,7 +376,7 @@ object InstalledAppInspector {
                 val osCat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     appInfo.category
                 } else {
-                    ApplicationInfo.CATEGORY_UNDEFINED
+                    -1 // ApplicationInfo.CATEGORY_UNDEFINED
                 }
                 val installTs = resolveInstallTime(pm, pkg, installTimeCache)
                 val lastUsed = lastUsedMap[pkg] ?: 0L
@@ -425,7 +425,7 @@ object InstalledAppInspector {
                         val osCat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             appInfo.category
                         } else {
-                            ApplicationInfo.CATEGORY_UNDEFINED
+                            -1 // ApplicationInfo.CATEGORY_UNDEFINED
                         }
                         val installTs = resolveInstallTime(pm, pkg, installTimeCache)
                         val lastUsed = lastUsedMap[pkg] ?: 0L

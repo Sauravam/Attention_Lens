@@ -141,7 +141,7 @@ class BlockOverlayManager(
 
     fun hasOverlayPermission(): Boolean {
         if (useAccessibilityOverlay) return true
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+        return Settings.canDrawOverlays(context)
     }
 
     fun showTargets(

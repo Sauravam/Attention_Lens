@@ -113,16 +113,6 @@
             </intent-filter>
         </receiver>
 
-        <!-- Workmanager background task receiver -->
-        <receiver
-            android:name="androidx.work.impl.background.systemalarm.RescheduleReceiver"
-            android:exported="false"
-            android:directBootAware="false">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED"/>
-            </intent-filter>
-        </receiver>
-
         <!-- FileProvider for secure read-only URIs on Android <= 9 export open/share -->
         <provider
             android:name="androidx.core.content.FileProvider"

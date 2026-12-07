@@ -138,17 +138,19 @@ object ExportStorageHelper {
         ext: String,
     ): Set<String> {
         val names = HashSet<String>()
+        var cursor: android.database.Cursor? = null
         try {
             val projection = arrayOf(MediaStore.MediaColumns.DISPLAY_NAME)
             val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?"
             val selectionArgs = arrayOf("$stem%$ext")
-            resolver.query(
+            cursor = resolver.query(
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                 projection,
                 selection,
                 selectionArgs,
                 null
-            )?.use { cursor ->
+            )
+            if (cursor != null) {
                 val idx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
                 if (idx >= 0) {
                     while (cursor.moveToNext()) {
@@ -158,6 +160,11 @@ object ExportStorageHelper {
             }
         } catch (_: Exception) {
             // Best-effort query; MediaStore insert still enforces uniqueness cleanly.
+        } finally {
+            try {
+                cursor?.close()
+            } catch (_: Exception) {
+            }
         }
         return names
     }
@@ -306,15 +313,19 @@ object ExportStorageHelper {
     }
 
     private fun resolveDisplayName(resolver: ContentResolver, uri: Uri): String? {
+        var cursor: android.database.Cursor? = null
         try {
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                ?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (idx >= 0) return cursor.getString(idx)
-                    }
-                }
+            cursor = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            if (cursor != null && cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) return cursor.getString(idx)
+            }
         } catch (_: Exception) {
+        } finally {
+            try {
+                cursor?.close()
+            } catch (_: Exception) {
+            }
         }
         return null
     }

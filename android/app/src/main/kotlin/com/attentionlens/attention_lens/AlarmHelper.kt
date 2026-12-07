@@ -54,25 +54,13 @@ object AlarmHelper {
         val exact = canScheduleExact(context)
         try {
             if (exact) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
-                } else {
-                    am.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
-                }
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
             } else {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
-                } else {
-                    am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
-                }
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
             }
         } catch (_: SecurityException) {
             // Fallback to inexact if exact alarm permission was revoked mid-call
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
-            } else {
-                am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
-            }
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
         }
 
         if (persistForBoot) {

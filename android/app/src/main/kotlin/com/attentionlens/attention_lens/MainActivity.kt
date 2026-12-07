@@ -388,10 +388,7 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "hasOverlayPermission" -> {
-                    result.success(
-                        Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
-                            Settings.canDrawOverlays(this),
-                    )
+                    result.success(Settings.canDrawOverlays(this))
                 }
                 "isBatteryOptimizationExempt" -> {
                     result.success(isBatteryOptimizationIgnored())
@@ -466,8 +463,7 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "getNativeHealth" -> {
-                    val overlayGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
-                        Settings.canDrawOverlays(this)
+                    val overlayGranted = Settings.canDrawOverlays(this)
                     result.success(
                         mapOf(
                             "lastHeartbeatMs" to NativeSnapshotStore.getLastHeartbeatMs(this),
@@ -794,8 +790,7 @@ class MainActivity : FlutterActivity() {
     private fun buildPermissionBundle(): Map<String, Any> {
         val accEnabled = AttentionAccessibilityService.isServiceEnabled(this)
         val usageGranted = hasUsageStatsPermission()
-        val overlayGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
-            Settings.canDrawOverlays(this)
+        val overlayGranted = Settings.canDrawOverlays(this)
         val exactGranted = AlarmHelper.canScheduleExact(this)
         val batteryExempt = isBatteryOptimizationIgnored()
         val installer = resolveInstallerPackage()
@@ -815,7 +810,6 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun isBatteryOptimizationIgnored(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
         return pm.isIgnoringBatteryOptimizations(packageName)
     }
@@ -958,15 +952,13 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun openOverlaySettingsSafe() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val scoped = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName"),
-            ).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            if (tryStartActivity(scoped)) return
+        val scoped = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:$packageName"),
+        ).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
+        if (tryStartActivity(scoped)) return
         openAppInfoSettingsSafe()
     }
 
@@ -984,19 +976,17 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun openBatteryOptimizationSettingsSafe() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val direct = Intent(
-                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                Uri.parse("package:$packageName"),
-            ).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            if (tryStartActivity(direct)) return
-            val listSettings = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            if (tryStartActivity(listSettings)) return
+        val direct = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:$packageName"),
+        ).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
+        if (tryStartActivity(direct)) return
+        val listSettings = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        if (tryStartActivity(listSettings)) return
         openAppInfoSettingsSafe()
     }
 
@@ -1106,7 +1096,7 @@ class MainActivity : FlutterActivity() {
             val osCat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 info.category
             } else {
-                ApplicationInfo.CATEGORY_UNDEFINED
+                -1 // ApplicationInfo.CATEGORY_UNDEFINED
             }
             appLabelCache[pkg] = label
             appOsCategoryCache[pkg] = osCat

@@ -17,13 +17,9 @@
 -keep class androidx.work.** { *; }
 -keep class com.facebook.infer.annotation.** { *; }
 
-# Firebase
+# Firebase Auth / Core
 -keep class com.google.firebase.** { *; }
 -dontwarn com.google.firebase.**
-
-# SQLite / SQLCipher
--keep class net.sqlcipher.** { *; }
--dontwarn net.sqlcipher.**
 
 # Flutter Local Notifications
 -keep class com.dexterous.** { *; }
