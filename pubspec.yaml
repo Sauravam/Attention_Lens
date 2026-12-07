@@ -81,15 +81,9 @@ flutter:
     - assets/models/categorizer.tflite
     # Word vocabulary for tokenising app names
     - assets/models/vocab.txt
-    # App logos (light + dark theme variants)
-    - assets/images/logo_light.png
-    - assets/images/logo_dark.png
     # SVG eye emblem — user-supplied VTracer vector (dark + light theme variants)
     - assets/icons/logo_eye_dark.svg
     - assets/icons/logo_eye_light.svg
-    - assets/icons/Icon.svg
-    # Launcher SVG (source for adaptive icon)
-    - assets/images/launcher.svg
     # Versioned content classification keywords & domain/app rules
     - assets/content_keywords.json
     - assets/domain_categories.json

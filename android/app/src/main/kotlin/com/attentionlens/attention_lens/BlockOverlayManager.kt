@@ -120,13 +120,13 @@ class BlockOverlayManager(
     private var parkedReusableHolder: ReusableOverlayHolder? = null
 
     private val regularTypeface: Typeface by lazy {
-        loadFont("fonts/SpaceGrotesk-Regular.ttf", Typeface.SANS_SERIF)
+        loadFont("flutter_assets/assets/fonts/SpaceGrotesk-Regular.ttf", Typeface.SANS_SERIF)
     }
     private val mediumTypeface: Typeface by lazy {
-        loadFont("fonts/SpaceGrotesk-Medium.ttf", Typeface.SANS_SERIF)
+        loadFont("flutter_assets/assets/fonts/SpaceGrotesk-Medium.ttf", Typeface.SANS_SERIF)
     }
     private val boldTypeface: Typeface by lazy {
-        loadFont("fonts/SpaceGrotesk-Bold.ttf", Typeface.DEFAULT_BOLD)
+        loadFont("flutter_assets/assets/fonts/SpaceGrotesk-Bold.ttf", Typeface.DEFAULT_BOLD)
     }
 
     private fun loadFont(assetPath: String, fallback: Typeface): Typeface {
