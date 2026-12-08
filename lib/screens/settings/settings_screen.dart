@@ -7,8 +7,10 @@ import '../../providers/allowed_apps_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/insights_provider.dart';
 import '../../providers/notification_prefs_provider.dart';
+import '../../providers/protection_mode_provider.dart';
 import '../../providers/timer_provider.dart' show sharedPreferencesProvider;
 import '../../providers/usage_provider.dart';
+import '../../router/app_router.dart';
 import '../../services/budget_rules_service.dart';
 import '../../services/enforcement_snapshot_service.dart';
 import '../../services/local_db_service.dart';
@@ -39,6 +41,7 @@ class SettingsScreen extends ConsumerWidget {
     final notifPrefs = ref.watch(notificationPrefsProvider);
     final accAsync = ref.watch(accessibilityEnabledProvider);
     final accEnabled = accAsync.valueOrNull ?? false;
+    final modeState = ref.watch(protectionModeProvider);
 
     return Scaffold(
       backgroundColor: isLight ? AppColors.lightBackground : AppColors.darkBackground,
@@ -184,14 +187,23 @@ class SettingsScreen extends ConsumerWidget {
                       ),
                       _SettingsTile(
                         icon: Icons.security_rounded,
-                        label: accEnabled
-                            ? 'Permissions & Protection (Active)'
-                            : 'Permissions & Protection (Action Needed)',
+                        label: 'Permissions & Protection (${modeState.isPaymentModeActive ? 'Payment Mode' : (modeState.mode.shortLabel == 'Basic' ? 'Basic Mode' : (accEnabled ? 'Active' : 'Action Needed'))})',
                         trailing: Icon(
                           Icons.chevron_right,
                           color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
                         ),
                         onTap: () => context.push('/settings/permissions-protection'),
+                        isLight: isLight,
+                        showDivider: true,
+                      ),
+                      _SettingsTile(
+                        icon: Icons.account_balance_outlined,
+                        label: 'Banking & UPI Compatibility',
+                        trailing: Icon(
+                          Icons.chevron_right,
+                          color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
+                        ),
+                        onTap: () => context.push(AppRoutes.compatibilityHelp),
                         isLight: isLight,
                         showDivider: true,
                       ),

@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/allowed_app.dart';
 import 'allowed_apps_policy.dart';
 import 'budget_rules_service.dart';
+import 'financial_apps_service.dart';
 import 'local_db_service.dart';
 
 class EssentialRuleGroup {
@@ -164,9 +165,13 @@ class AllowedAppsReconcileResult {
 /// tracking uninstall/reinstall restoration, and batched new-app prompts.
 class AllowedAppsService {
   AllowedDefaultsCatalog _catalog;
+  final FinancialAppsService financialService;
 
-  AllowedAppsService({AllowedDefaultsCatalog? catalog})
-      : _catalog = catalog ?? AllowedDefaultsCatalog.empty;
+  AllowedAppsService({
+    AllowedDefaultsCatalog? catalog,
+    FinancialAppsService? financialService,
+  })  : _catalog = catalog ?? AllowedDefaultsCatalog.empty,
+        financialService = financialService ?? FinancialAppsService();
 
   AllowedDefaultsCatalog get catalog => _catalog;
 
@@ -200,6 +205,7 @@ class AllowedAppsService {
     bool promptForNewApps = true,
   }) async {
     await ensureCatalogLoaded();
+    await financialService.ensureLoaded();
     final current = (now ?? DateTime.now()).toLocal();
     final nowMs = current.millisecondsSinceEpoch;
 
@@ -264,7 +270,11 @@ class AllowedAppsService {
     // defaults (only if installed & NEVER overriding a user removal/edit).
     final storedDefaultsVersion =
         prefs.getInt(AllowedAppsPolicy.kAllowedDefaultsVersion) ?? 0;
+    final storedFinancialVersion =
+        prefs.getInt(AllowedAppsPolicy.kFinancialDefaultsVersion) ?? 0;
     final isDefaultsBump = storedDefaultsVersion < _catalog.version;
+    final isFinancialBump =
+        storedFinancialVersion < financialService.catalog.version;
     final toInsert = <AllowedAppRule>[];
 
     for (final app in installedApps) {
@@ -298,14 +308,27 @@ class AllowedAppsService {
         continue;
       }
 
-      final defaultReason = _catalog.matchDefaultReason(app.packageId);
+      final isFinancial = financialService.isFinancialPackage(
+        app.packageId,
+        appLabel: app.appLabel,
+      );
+      final defaultReason = _catalog.matchDefaultReason(app.packageId) ??
+          (isFinancial
+              ? financialService.reasonFor(
+                  app.packageId,
+                  appLabel: app.appLabel,
+                )
+              : null);
       if (defaultReason == null) continue;
 
       final existing = rulesByPkg[key];
       if (existing == null) {
-        // Apply on first run / defaults version bump OR if newly installed default
+        // Apply on first run / defaults version bump / financial catalog bump OR newly installed default
         final isNewInstall = knownPrev.isNotEmpty && !knownPrev.contains(key);
-        if (isDefaultsBump || isNewInstall || storedDefaultsVersion == 0) {
+        if (isDefaultsBump ||
+            (isFinancial && isFinancialBump) ||
+            isNewInstall ||
+            storedDefaultsVersion == 0) {
           final rule = AllowedAppRule(
             packageId: key,
             mode: AllowedAppMode.always,
@@ -321,7 +344,7 @@ class AllowedAppsService {
           toInsert.add(rule);
           rulesByPkg[key] = rule;
         }
-      } else if (isDefaultsBump &&
+      } else if ((isDefaultsBump || (isFinancial && isFinancialBump)) &&
           existing.source == AllowedAppSource.defaultEssential &&
           existing.reason != defaultReason) {
         final updated = existing.copyWith(
@@ -340,6 +363,12 @@ class AllowedAppsService {
       await prefs.setInt(
         AllowedAppsPolicy.kAllowedDefaultsVersion,
         _catalog.version,
+      );
+    }
+    if (isFinancialBump) {
+      await prefs.setInt(
+        AllowedAppsPolicy.kFinancialDefaultsVersion,
+        financialService.catalog.version,
       );
     }
 

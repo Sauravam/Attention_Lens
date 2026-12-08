@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../theme/app_typography.dart';
 import '../../providers/notification_prefs_provider.dart';
+import '../../services/protection_policy.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/neubrutalist_decorations.dart';
 import '../../widgets/status_banner.dart';
 import '../../widgets/sub_page_header.dart';
+import 'permissions_protection_screen.dart' show toggleProtectionFeatureWithGuard;
 
 /// Notifications & Monitoring settings screen — persisted via
 /// [notificationPrefsProvider] and synced with native Android receivers/FGS.
@@ -258,8 +260,12 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen>
                         value: prefs.foregroundMonitorEnabled &&
                             prefs.masterNudgesEnabled,
                         onChanged: prefs.masterNudgesEnabled
-                            ? (v) => notifier.update(
-                                prefs.copyWith(foregroundMonitorEnabled: v))
+                            ? (v) => toggleProtectionFeatureWithGuard(
+                                  context,
+                                  ref,
+                                  feature: ProtectionFeature.liveTracking,
+                                  desiredEnabled: v,
+                                )
                             : null,
                         isLight: isLight,
                         showDivider: false,

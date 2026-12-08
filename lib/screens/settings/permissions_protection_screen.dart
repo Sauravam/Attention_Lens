@@ -7,11 +7,13 @@ import '../../providers/allowed_apps_provider.dart';
 import '../../providers/budget_provider.dart' show budgetLockProvider;
 import '../../providers/notification_prefs_provider.dart';
 import '../../providers/permission_provider.dart';
+import '../../providers/protection_mode_provider.dart';
 import '../../providers/timer_provider.dart' show sharedPreferencesProvider;
 import '../../router/app_router.dart';
 import '../../services/enforcement_snapshot_service.dart';
 import '../../services/local_db_service.dart';
 import '../../services/permission_guidance.dart';
+import '../../services/protection_mode_service.dart';
 import '../../services/protection_policy.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_typography.dart';
@@ -540,6 +542,51 @@ class _PermissionsProtectionScreenState
                       brightness: brightness,
                     ),
 
+                    const SizedBox(height: 16),
+                    _OperatingModeSectionCard(
+                      brightness: brightness,
+                      modeState: ref.watch(protectionModeProvider),
+                      onSelectMode: (target) async {
+                        final res = await ref
+                            .read(protectionModeProvider.notifier)
+                            .setOperatingMode(target, source: 'permissions_screen');
+                        if (!res.allowed && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                res.denialReason ??
+                                    'Daily Payment mode limit reached',
+                              ),
+                            ),
+                          );
+                        }
+                        await _recheckAll(force: true);
+                      },
+                      onEnablePayment15m: () async {
+                        final n = ref.read(protectionModeProvider.notifier);
+                        final st = ref.read(protectionModeProvider);
+                        final res = st.isPaymentModeActive
+                            ? await n.disablePaymentMode(source: 'permissions_screen')
+                            : await n.enablePaymentMode(
+                                durationMinutes: 15,
+                                source: 'permissions_screen',
+                              );
+                        if (!res.allowed && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                res.denialReason ??
+                                    'Daily Payment mode limit reached',
+                              ),
+                            ),
+                          );
+                        }
+                        await _recheckAll(force: true);
+                      },
+                      onOpenTroubleshooter: () =>
+                          context.push(AppRoutes.compatibilityHelp),
+                    ),
+
                     // ── SECTION A: OS PERMISSIONS (6 switches) ───────────────
                     const SizedBox(height: 22),
                     _sectionHeader(
@@ -903,4 +950,144 @@ class _BannerStyle {
     required this.bodyColor,
     required this.icon,
   });
+}
+
+class _OperatingModeSectionCard extends StatelessWidget {
+  final Brightness brightness;
+  final ProtectionModeState modeState;
+  final ValueChanged<OperatingMode> onSelectMode;
+  final VoidCallback onEnablePayment15m;
+  final VoidCallback onOpenTroubleshooter;
+
+  const _OperatingModeSectionCard({
+    required this.brightness,
+    required this.modeState,
+    required this.onSelectMode,
+    required this.onEnablePayment15m,
+    required this.onOpenTroubleshooter,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isLight = brightness == Brightness.light;
+    final fg = AppColors.primaryText(brightness);
+    final sub = AppColors.secondaryText(brightness);
+    final border = isLight ? AppColors.lightBorder : AppColors.darkBorder;
+    final bg = isLight ? AppColors.lightSurface : AppColors.darkSurface;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'OPERATING MODE & BANKING COMPATIBILITY',
+          style: AppTypography.spaceGrotesk(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.7,
+            color: sub,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: border, width: 2),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final mode in OperatingMode.values)
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => onSelectMode(mode),
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: modeState.mode == mode
+                          ? AppColors.surfaceAccent(brightness)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: modeState.mode == mode
+                            ? AppColors.borderAccent(brightness)
+                            : border.withValues(alpha: 0.5),
+                        width: modeState.mode == mode ? 1.8 : 1.0,
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          modeState.mode == mode
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_unchecked,
+                          size: 20,
+                          color: modeState.mode == mode
+                              ? AppColors.accentText(brightness)
+                              : sub,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                mode.label,
+                                style: AppTypography.spaceGrotesk(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  color: fg,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                mode.description,
+                                style: AppTypography.spaceGrotesk(
+                                  fontSize: 12,
+                                  color: sub,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    onPressed: onEnablePayment15m,
+                    icon: Icon(
+                      modeState.isPaymentModeActive
+                          ? Icons.shield_rounded
+                          : Icons.payments_outlined,
+                      size: 18,
+                    ),
+                    label: Text(
+                      modeState.isPaymentModeActive
+                          ? 'Resume ${modeState.previousBaseMode.shortLabel} Mode'
+                          : 'Payment Mode 15m (${modeState.paymentRemainingToday}/6 left)',
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: onOpenTroubleshooter,
+                    icon: const Icon(Icons.help_outline_rounded, size: 18),
+                    label: const Text('Trouble opening banking/UPI apps?'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }

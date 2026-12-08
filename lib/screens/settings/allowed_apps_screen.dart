@@ -97,6 +97,7 @@ class _AllowedAppsScreenState extends ConsumerState<AllowedAppsScreen>
     }
 
     final systemEssentials = <ResolvedAllowedAppEntry>[];
+    final financialApps = <ResolvedAllowedAppEntry>[];
     final allowedByYou = <ResolvedAllowedAppEntry>[];
     final suggested = <ResolvedAllowedAppEntry>[];
     final restAllApps = <ResolvedAllowedAppEntry>[];
@@ -104,6 +105,8 @@ class _AllowedAppsScreenState extends ConsumerState<AllowedAppsScreen>
     for (final e in visible) {
       if (e.isSystemEssential) {
         systemEssentials.add(e);
+      } else if (e.isFinancial) {
+        financialApps.add(e);
       } else if (e.rule != null) {
         allowedByYou.add(e);
       } else if (e.isSuggested) {
@@ -123,6 +126,16 @@ class _AllowedAppsScreenState extends ConsumerState<AllowedAppsScreen>
         count: systemEssentials.length,
       ));
       for (final e in systemEssentials) {
+        out.add(_AppRowItem(e));
+      }
+    }
+    if (financialApps.isNotEmpty) {
+      out.add(_SectionHeaderItem(
+        title: 'Financial, UPI & banking',
+        subtitle: 'Banks, brokers, wallets & 2FA · Pre-allowed & editable',
+        count: financialApps.length,
+      ));
+      for (final e in financialApps) {
         out.add(_AppRowItem(e));
       }
     }

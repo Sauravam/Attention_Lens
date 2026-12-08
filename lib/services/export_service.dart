@@ -11,6 +11,7 @@ import '../providers/timer_provider.dart' show sharedPreferencesProvider;
 import 'budget_rules_service.dart';
 import 'enforcement_snapshot_service.dart';
 import 'local_db_service.dart';
+import 'protection_mode_service.dart';
 
 /// Date-range preset for exports.
 enum ExportDateRange {
@@ -451,11 +452,17 @@ class ExportService {
     final overrideRows = options.includeContentOverrides
         ? await db.getAllContentOverrideRows()
         : const <Map<String, dynamic>>[];
+    await EnforcementSnapshotService.drainNativeProtectionEventsToDb(
+      prefs: prefs,
+      db: db,
+      fallbackDate: BudgetRulesService.dateKey(current),
+    );
     final allowedApps = await db.getAllowedApps();
     final allowedAppRows = [
       for (final a in allowedApps) a.toDbMap(),
     ];
     final protectionEvents = await db.getProtectionEvents(startDate: cutoff);
+    final modeState = ProtectionModePolicy.readFromPrefs(prefs, now: current);
 
     return <String, dynamic>{
       'now_iso': formatIso8601WithOffset(current),
@@ -484,6 +491,8 @@ class ExportService {
         },
         'notification_preferences': notificationPreferences.toJson(),
         'accessibility_guard_enabled': accessibilityEnabled,
+        'operating_mode': modeState.mode.code,
+        'payment_mode_used_today': modeState.paymentUsedToday,
         'theme_mode': themeMode,
       },
       'daily_usage': dailyUsage,
@@ -1193,6 +1202,9 @@ class ExportService {
         'protections': {
           'accessibility_guard_enabled': rawSettings['accessibility_guard_enabled'] as bool? ?? false,
           'foreground_monitor_enabled': notifJson['foregroundMonitorEnabled'] as bool? ?? true,
+          'operating_mode': rawSettings['operating_mode']?.toString() ?? 'full',
+          'payment_mode_used_today':
+              (rawSettings['payment_mode_used_today'] as num?)?.toInt() ?? 0,
         },
         'theme_mode': rawSettings['theme_mode']?.toString() ?? 'light',
       },

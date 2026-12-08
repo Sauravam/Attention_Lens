@@ -225,6 +225,7 @@ class AllowedAppsNotifier extends StateNotifier<AllowedAppsState> {
     try {
       await categorizer.initialize();
       await service.ensureCatalogLoaded();
+      await service.financialService.ensureLoaded();
       final detailed = await tracker.fetchDetailedInstalledApps(
         forceRefresh: forceRefresh,
         includeSelf: true,
@@ -317,6 +318,7 @@ class AllowedAppsNotifier extends StateNotifier<AllowedAppsState> {
       );
       await categorizer.initialize();
       await service.ensureCatalogLoaded();
+      await service.financialService.ensureLoaded();
       final rules = await db.getAllowedApps();
       final entries = await _buildResolvedEntries(
         apps: apps,
@@ -425,6 +427,10 @@ class AllowedAppsNotifier extends StateNotifier<AllowedAppsState> {
         app.packageId,
         roles: roles,
       );
+      final isFin = service.financialService.isFinancialPackage(
+        app.packageId,
+        appLabel: app.appLabel,
+      );
       final rule = rulesByPkg[app.appKey] ?? rulesByPkg[app.packageId];
       final suggestion = await categorizer.suggest(
         appName: app.appLabel,
@@ -463,6 +469,7 @@ class AllowedAppsNotifier extends StateNotifier<AllowedAppsState> {
           categorySource: catSource,
           todayMinutes: todayMins,
           isSystemEssential: sysMatch.isEssential,
+          isFinancial: isFin,
           essentialReason: sysMatch.reason,
           rule: rule,
           suggestionScore: sugScore.score,
@@ -602,6 +609,7 @@ class AllowedAppsNotifier extends StateNotifier<AllowedAppsState> {
             'categorySource': e.categorySource,
             'todayMinutes': e.todayMinutes,
             'isSystemEssential': e.isSystemEssential,
+            'isFinancial': e.isFinancial,
             'hasRule': e.rule != null,
             'suggestionScore': e.suggestionScore,
             'isDismissed': e.isSuggestionDismissed,

@@ -7,6 +7,7 @@ import 'package:workmanager/workmanager.dart';
 import 'budget_rules_service.dart';
 import 'enforcement_snapshot_service.dart';
 import 'local_db_service.dart';
+import 'protection_mode_service.dart';
 import 'risk_prediction_service.dart';
 import 'usage_aggregation_service.dart';
 import '../models/burn_rate.dart';
@@ -303,6 +304,9 @@ Future<void> _runUsageSyncTask(Map<String, dynamic> inputData) async {
   final notificationsEnabled = prefs?.getBool('notif_master_enabled') ?? true;
   final budgetAlertsOn = prefs?.getBool('notif_budget_alerts') ?? true;
   if (!protectionEnabled || !notificationsEnabled || !budgetAlertsOn) return;
+  if (await ProtectionModePolicy.shouldSuppressHeadsUp(prefs: prefs, now: now)) {
+    return;
+  }
 
   for (final budgetData in budgetList) {
     final catId = budgetData['id'] as String? ?? '';

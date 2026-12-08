@@ -1,6 +1,8 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/notification_preferences.dart';
 import '../models/nudge_event.dart';
+import 'protection_mode_service.dart';
 
 /// Handles delivery of nudge notifications via flutter_local_notifications.
 ///
@@ -56,6 +58,7 @@ class NudgeService {
   Future<void> deliverNudge(
     NudgeEvent event, {
     NotificationPreferences prefs = const NotificationPreferences(),
+    SharedPreferences? sharedPrefs,
     String? suggestion,
     DateTime? now,
   }) async {
@@ -64,6 +67,19 @@ class NudgeService {
     final isHard = event.severity == 'hard';
     if (isHard && !prefs.budgetAlerts) return;
     if (!isHard && !prefs.contextualNudges) return;
+
+    SharedPreferences? sp = sharedPrefs;
+    if (sp == null) {
+      try {
+        sp = await SharedPreferences.getInstance();
+      } catch (_) {}
+    }
+    if (await ProtectionModePolicy.shouldSuppressHeadsUp(
+      prefs: sp,
+      now: now,
+    )) {
+      return;
+    }
 
     final body = isHard
         ? 'You\'ve overspent ${event.overspendMinutes}m. ${suggestion ?? event.equivalentActivity ?? ""}'

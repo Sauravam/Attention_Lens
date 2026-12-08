@@ -68,6 +68,7 @@ enum AllowedFilterOption {
   suggested('suggested', 'Suggested'),
   recentlyUsed('recently_used', 'Recently used'),
   recentlyInstalled('recently_installed', 'Recently installed'),
+  financial('financial', 'Financial & Banking'),
   deepWork('deep_work', 'Deep Work'),
   learning('learning', 'Learning'),
   utility('utility', 'Utility'),
@@ -304,6 +305,7 @@ class ResolvedAllowedAppEntry {
   final String categorySource;
   final int todayMinutes;
   final bool isSystemEssential;
+  final bool isFinancial;
   final String? essentialReason;
   final AllowedAppRule? rule;
   final double suggestionScore;
@@ -316,6 +318,7 @@ class ResolvedAllowedAppEntry {
     required this.categorySource,
     this.todayMinutes = 0,
     this.isSystemEssential = false,
+    this.isFinancial = false,
     this.essentialReason,
     this.rule,
     this.suggestionScore = 0.0,

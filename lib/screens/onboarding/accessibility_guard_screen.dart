@@ -5,8 +5,10 @@ import '../../theme/app_typography.dart';
 import '../../providers/accessibility_provider.dart';
 import '../../providers/onboarding_provider.dart';
 import '../../providers/permission_provider.dart';
+import '../../providers/protection_mode_provider.dart';
 import '../../services/accessibility_bridge_service.dart';
 import '../../services/permission_guidance.dart';
+import '../../services/protection_mode_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/neubrutalist_decorations.dart';
 import '../../widgets/app_logo.dart';
@@ -122,6 +124,12 @@ class _AccessibilityGuardScreenState
     await ref
         .read(onboardingProvider.notifier)
         .completeAccessibility(skipped: skipped);
+    unawaited(
+      ref.read(protectionModeProvider.notifier).setOperatingMode(
+            skipped ? OperatingMode.basic : OperatingMode.full,
+            source: 'onboarding',
+          ),
+    );
   }
 
   @override
@@ -186,8 +194,8 @@ class _AccessibilityGuardScreenState
                 const SizedBox(height: 12),
                 Text(
                   step == 1
-                      ? 'Review how on-device Accessibility protection works before continuing to setup.'
-                      : 'Open Android Accessibility Settings and enable Attention Lens, or choose overlay-only mode below.',
+                      ? 'Optional: Review Full Protection vs Basic Mode (no Accessibility, recommended if your banking apps check Accessibility) before continuing.'
+                      : 'Open Android Accessibility Settings for Full Protection, or choose Basic Mode below — both track budgets accurately.',
                   style: AppTypography.spaceGrotesk(
                     fontSize: 14,
                     color:
@@ -257,23 +265,41 @@ class _AccessibilityGuardScreenState
                 ),
                 const SizedBox(height: 24),
 
-                if (step == 1)
+                if (step == 1) ...[
                   NeubrutalistButton.accent(
                     label: 'Continue to Step 2 →',
                     onPressed: _continueFromStep1,
-                  )
-                else ...[
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _complete(skipped: true),
+                      icon: const Icon(Icons.account_balance_outlined, size: 18),
+                      label: Text(
+                        'Use Basic Mode (Banking-Safe, Skip Accessibility)',
+                        textAlign: TextAlign.center,
+                        style: AppTypography.spaceGrotesk(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ] else ...[
                   NeubrutalistButton.accent(
                     label: _accessibilityGranted
-                        ? 'Continue →'
+                        ? 'Continue with Full Mode →'
                         : 'Enable Accessibility Service First',
                     onPressed: _accessibilityGranted
                         ? () => _complete(skipped: false)
                         : null,
                   ),
                   const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    runSpacing: 8,
+                    spacing: 12,
                     children: [
                       GestureDetector(
                         onTap: () => ref
@@ -291,13 +317,13 @@ class _AccessibilityGuardScreenState
                         ),
                       ),
                       if (!_accessibilityGranted)
-                        GestureDetector(
-                          onTap: () => _complete(skipped: true),
+                        TextButton(
+                          onPressed: () => _complete(skipped: true),
                           child: Text(
                             'Skip for now (overlay-only mode)',
                             style: AppTypography.spaceGrotesk(
                               fontSize: 12,
-                              fontWeight: FontWeight.w600,
+                              fontWeight: FontWeight.w700,
                               color: isLight
                                   ? AppColors.lightSubtext
                                   : AppColors.darkSubtext,

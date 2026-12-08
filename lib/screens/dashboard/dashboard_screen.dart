@@ -17,6 +17,7 @@ import '../../providers/budget_provider.dart';
 import '../../providers/coaching_provider.dart';
 import '../../providers/nudge_provider.dart';
 import '../../providers/permission_provider.dart';
+import '../../providers/protection_mode_provider.dart';
 import '../../providers/timer_provider.dart' show focusSessionRevisionProvider;
 import '../../providers/usage_provider.dart'
     show
@@ -28,6 +29,7 @@ import '../../router/app_router.dart';
 import '../../services/app_icon_service.dart';
 import '../../services/budget_coach_service.dart';
 import '../../services/overdrawn_presentation_coordinator.dart';
+import '../../services/protection_mode_service.dart';
 import '../../services/usage_aggregation_service.dart';
 
 /// Dashboard screen — wired to Riverpod providers.
@@ -76,6 +78,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ref.read(budgetActionsProvider).refreshForDate(),
         ref.read(accessibilityEnabledProvider.notifier).recheck(),
         ref.read(usagePermissionNotifierProvider.notifier).recheck(),
+        ref.read(protectionModeProvider.notifier).refreshFromNative(),
       ]);
       final granted = ref.read(usagePermissionGrantedProvider) ?? false;
       if (!granted) {
@@ -113,8 +116,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final outlierState = ref.watch(outlierNotifierProvider);
     final paceMap = ref.watch(coachPaceMapProvider);
     final accEnabledAsync = ref.watch(accessibilityEnabledProvider);
-    final showAccBanner =
-        accEnabledAsync.hasValue && accEnabledAsync.value == false;
+    final modeState = ref.watch(protectionModeProvider);
+    final showAccBanner = modeState.mode == OperatingMode.full &&
+        accEnabledAsync.hasValue &&
+        accEnabledAsync.value == false;
 
     // Refresh spent totals when a Focus Timer session finishes
     ref.listen<int>(focusSessionRevisionProvider, (_, _) => _syncUsage());
@@ -528,6 +533,43 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   ),
                 ),
               ),
+
+            // ── One-tap Payment Mode / Operating Mode bar ──
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 2, 20, 8),
+                child: _DashboardPaymentModeCard(
+                  brightness: brightness,
+                  modeState: modeState,
+                  onTogglePayment: () async {
+                    final notifier = ref.read(protectionModeProvider.notifier);
+                    if (modeState.isPaymentModeActive) {
+                      await notifier.disablePaymentMode(
+                        source: 'dashboard_toggle',
+                      );
+                    } else {
+                      final res = await notifier.enablePaymentMode(
+                        durationMinutes:
+                            ProtectionModePolicy.defaultPaymentDurationMinutes,
+                        source: 'dashboard_toggle',
+                      );
+                      if (!res.allowed && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              res.denialReason ??
+                                  'Daily Payment mode limit reached',
+                            ),
+                          ),
+                        );
+                      }
+                    }
+                  },
+                  onOpenCompatibility: () =>
+                      context.push(AppRoutes.compatibilityHelp),
+                ),
+              ),
+            ),
 
             // ── REMAINING BALANCE hero card ──
             SliverToBoxAdapter(
@@ -1349,4 +1391,158 @@ class _AreaChartPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _AreaChartPainter old) =>
       old.data != data || old.isLight != isLight;
+}
+
+class _DashboardPaymentModeCard extends StatelessWidget {
+  final Brightness brightness;
+  final ProtectionModeState modeState;
+  final VoidCallback onTogglePayment;
+  final VoidCallback onOpenCompatibility;
+
+  const _DashboardPaymentModeCard({
+    required this.brightness,
+    required this.modeState,
+    required this.onTogglePayment,
+    required this.onOpenCompatibility,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isPayment = modeState.isPaymentModeActive;
+    final isBasic = modeState.mode == OperatingMode.basic;
+    final bg = isPayment
+        ? AppColors.surfaceWarning(brightness)
+        : (isBasic
+            ? AppColors.surfaceInfo(brightness)
+            : (brightness == Brightness.light
+                ? AppColors.lightSurface
+                : AppColors.darkSurface));
+    final border = isPayment
+        ? AppColors.borderWarning(brightness)
+        : (isBasic
+            ? AppColors.borderInfo(brightness)
+            : (brightness == Brightness.light
+                ? AppColors.lightBorder
+                : AppColors.darkBorder));
+    final fg = isPayment
+        ? AppColors.onSurfaceWarning(brightness)
+        : (isBasic
+            ? AppColors.onSurfaceInfo(brightness)
+            : AppColors.primaryText(brightness));
+    final sub = isPayment || isBasic
+        ? fg.withValues(alpha: 0.88)
+        : AppColors.secondaryText(brightness);
+
+    final rem = modeState.remainingPaymentDuration(DateTime.now());
+    final remMins = rem.inMinutes;
+    final subtitle = isPayment
+        ? (modeState.isTimedPaymentMode
+            ? 'Accessibility & alerts paused · ~${remMins > 0 ? remMins : 1}m left (${modeState.paymentUsedToday}/${modeState.maxPaymentPerDay} used today)'
+            : 'Minimal mode · Zero overlays (${modeState.paymentUsedToday}/${modeState.maxPaymentPerDay} used today)')
+        : (isBasic
+            ? 'Basic Mode active · UsageStats protection (No Accessibility)'
+            : 'Quick 15m pause for UPI & banking (${modeState.paymentRemainingToday}/${modeState.maxPaymentPerDay} left today)');
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: border, width: 1.6),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final narrow = constraints.maxWidth < 290;
+          final header = Row(
+            children: [
+              Icon(
+                isPayment
+                    ? Icons.payments_rounded
+                    : (isBasic
+                        ? Icons.account_balance_outlined
+                        : Icons.shield_outlined),
+                size: 18,
+                color: fg,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isPayment
+                          ? 'Payment Mode Active'
+                          : (isBasic
+                              ? 'Banking-Safe Basic Mode'
+                              : 'Banking / UPI Payment Mode'),
+                      style: AppTypography.spaceGrotesk(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: fg,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      style: AppTypography.spaceGrotesk(
+                        fontSize: 12,
+                        color: sub,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+
+          final actions = Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilledButton(
+                onPressed: onTogglePayment,
+                style: FilledButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  minimumSize: const Size(0, 34),
+                ),
+                child: Text(
+                  isPayment ? 'Resume' : 'Pause 15m',
+                  style: AppTypography.spaceGrotesk(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Banking & UPI Compatibility Help',
+                onPressed: onOpenCompatibility,
+                icon: Icon(Icons.help_outline_rounded, size: 18, color: fg),
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          );
+
+          if (narrow) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                header,
+                const SizedBox(height: 8),
+                actions,
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: header),
+              const SizedBox(width: 8),
+              actions,
+            ],
+          );
+        },
+      ),
+    );
+  }
 }

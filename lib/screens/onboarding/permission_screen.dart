@@ -308,7 +308,7 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen>
                   border: Border.all(color: AppColors.primary, width: 1.5),
                 ),
                 child: Text(
-                  isStandaloneCheck ? 'PERMISSION STATUS' : 'STEP 1 OF 3',
+                  isStandaloneCheck ? 'PERMISSION STATUS' : 'STEP 1 OF 4',
                   style: AppTypography.spaceGrotesk(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -384,7 +384,7 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen>
               const SizedBox(height: 12),
 
               if (isStandaloneCheck) ...[
-                // ── Accessibility Service (with consent toggle) ──
+                // ── Accessibility Service (optional — Full vs Basic mode) ──
                 _AccessibilityPermissionCard(
                   isGranted: _accessibilityGranted,
                   isSkipped: _accessibilitySkipped,

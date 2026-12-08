@@ -6,6 +6,7 @@ import 'alarm_scheduler_service.dart';
 import 'budget_rules_service.dart';
 import 'equivalent_activity_service.dart';
 import 'local_db_service.dart';
+import 'protection_mode_service.dart';
 import 'suggestion_engine.dart';
 
 /// Builds, persists, and syncs the unified v1.3 enforcement snapshot consumed by
@@ -92,6 +93,8 @@ class EnforcementSnapshotService {
     bool protectionEnabled = true,
     bool contentDetectionEnabled = true,
     bool liveTrackingEnabled = true,
+    String operatingMode = 'full',
+    bool isPaymentModeActive = false,
   }) {
     final today = BudgetRulesService.dateKey(now);
     return {
@@ -121,6 +124,8 @@ class EnforcementSnapshotService {
       'protectionEnabled': protectionEnabled,
       'contentDetectionEnabled': contentDetectionEnabled,
       'liveTrackingEnabled': liveTrackingEnabled,
+      'operatingMode': operatingMode,
+      'isPaymentModeActive': isPaymentModeActive,
     };
   }
 
@@ -310,6 +315,7 @@ class EnforcementSnapshotService {
       jsonEncode([for (final r in allowedRules) r.toSnapshotJson()]),
     );
 
+    final modeState = ProtectionModePolicy.readFromPrefs(prefs, now: current);
     final snapshotMap = buildSnapshotMap(
       now: current,
       effectiveBudgetSource: budgetSource,
@@ -328,6 +334,8 @@ class EnforcementSnapshotService {
       protectionEnabled: protectionEnabled,
       contentDetectionEnabled: contentDetectionEnabled,
       liveTrackingEnabled: liveTrackingEnabled,
+      operatingMode: modeState.mode.code,
+      isPaymentModeActive: modeState.isPaymentModeActive,
     );
     final encoded = jsonEncode(snapshotMap);
     await prefs.setString(kSnapshotJson, encoded);
@@ -342,6 +350,37 @@ class EnforcementSnapshotService {
     }
 
     return snapshotMap;
+  }
+
+  /// Drains pending native protection/payment-mode events stored in
+  /// SharedPreferences into SQLite `protection_events`.
+  static Future<void> drainNativeProtectionEventsToDb({
+    required SharedPreferences prefs,
+    required LocalDbService db,
+    String? fallbackDate,
+  }) async {
+    try {
+      final rawProt = prefs.getString('native_pending_protection_events_json');
+      if (rawProt != null && rawProt.isNotEmpty) {
+        final decoded = jsonDecode(rawProt);
+        if (decoded is List) {
+          final fallback = fallbackDate ?? BudgetRulesService.dateKey(DateTime.now().toLocal());
+          for (final item in decoded.whereType<Map>()) {
+            await db.saveProtectionEvent(
+              id: item['id']?.toString(),
+              tsMs: (item['tsMs'] as num?)?.toInt(),
+              date: item['date']?.toString() ?? fallback,
+              feature: item['feature']?.toString() ?? 'protection_enabled',
+              fromState: item['fromState']?.toString() ?? 'on',
+              toState: item['toState']?.toString() ?? 'off',
+              source: item['source']?.toString() ?? 'cooldown_applied',
+              note: item['note']?.toString(),
+            );
+          }
+        }
+        await prefs.remove('native_pending_protection_events_json');
+      }
+    } catch (_) {}
   }
 
   /// Self-heal native enforcement on app resume/startup/worker wake:
@@ -366,25 +405,11 @@ class EnforcementSnapshotService {
       for (final e in events) {
         await db.saveNudgeEvent(e);
       }
-      final rawProt = prefs.getString('native_pending_protection_events_json');
-      if (rawProt != null && rawProt.isNotEmpty) {
-        final decoded = jsonDecode(rawProt);
-        if (decoded is List) {
-          for (final item in decoded.whereType<Map>()) {
-            await db.saveProtectionEvent(
-              id: item['id']?.toString(),
-              tsMs: (item['tsMs'] as num?)?.toInt(),
-              date: item['date']?.toString() ?? today,
-              feature: item['feature']?.toString() ?? 'protection_enabled',
-              fromState: item['fromState']?.toString() ?? 'on',
-              toState: item['toState']?.toString() ?? 'off',
-              source: item['source']?.toString() ?? 'cooldown_applied',
-              note: item['note']?.toString(),
-            );
-          }
-        }
-        await prefs.remove('native_pending_protection_events_json');
-      }
+      await drainNativeProtectionEventsToDb(
+        prefs: prefs,
+        db: db,
+        fallbackDate: today,
+      );
     } catch (_) {}
 
     // 2. Check native health + snapshot freshness.

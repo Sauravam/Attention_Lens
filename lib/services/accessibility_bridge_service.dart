@@ -104,6 +104,11 @@ class NativeEnforcementHealth {
   final bool accessibilityActive;
   final bool accessibilityEnabled;
   final bool overlayGranted;
+  final String protectionMode;
+  final bool isPaymentModeActive;
+  final bool anyOverlayShowing;
+  final String overlayOwner;
+  final String lastSafetyGateReason;
 
   const NativeEnforcementHealth({
     this.lastHeartbeatMs = 0,
@@ -111,7 +116,50 @@ class NativeEnforcementHealth {
     this.accessibilityActive = false,
     this.accessibilityEnabled = false,
     this.overlayGranted = false,
+    this.protectionMode = 'full',
+    this.isPaymentModeActive = false,
+    this.anyOverlayShowing = false,
+    this.overlayOwner = 'none',
+    this.lastSafetyGateReason = '',
   });
+}
+
+class PaymentModeStatus {
+  final bool isPaymentModeActive;
+  final String protectionMode;
+  final String previousMode;
+  final int untilMs;
+  final int usedToday;
+  final int remainingToday;
+  final int maxPerDay;
+  final bool capped;
+
+  const PaymentModeStatus({
+    this.isPaymentModeActive = false,
+    this.protectionMode = 'full',
+    this.previousMode = 'full',
+    this.untilMs = 0,
+    this.usedToday = 0,
+    this.remainingToday = 6,
+    this.maxPerDay = 6,
+    this.capped = false,
+  });
+
+  factory PaymentModeStatus.fromMap(Map<dynamic, dynamic> map) {
+    final maxPerDay = (map['maxPerDay'] as num?)?.toInt() ?? 6;
+    final used = (map['usedToday'] as num?)?.toInt() ?? 0;
+    return PaymentModeStatus(
+      isPaymentModeActive: map['isPaymentModeActive'] as bool? ?? false,
+      protectionMode: (map['protectionMode'] as String?) ?? 'full',
+      previousMode: (map['previousMode'] as String?) ?? 'full',
+      untilMs: (map['untilMs'] as num?)?.toInt() ?? 0,
+      usedToday: used,
+      remainingToday: (map['remainingToday'] as num?)?.toInt() ??
+          (maxPerDay - used).clamp(0, maxPerDay),
+      maxPerDay: maxPerDay,
+      capped: map['capped'] as bool? ?? (used >= maxPerDay),
+    );
+  }
 }
 
 /// Consolidated native permission + device profile snapshot returned off the UI
@@ -316,9 +364,88 @@ class AccessibilityBridgeService {
         accessibilityActive: map['accessibilityActive'] as bool? ?? false,
         accessibilityEnabled: map['accessibilityEnabled'] as bool? ?? false,
         overlayGranted: map['overlayGranted'] as bool? ?? false,
+        protectionMode: (map['protectionMode'] as String?) ?? 'full',
+        isPaymentModeActive: map['isPaymentModeActive'] as bool? ?? false,
+        anyOverlayShowing: map['anyOverlayShowing'] as bool? ?? false,
+        overlayOwner: (map['overlayOwner'] as String?) ?? 'none',
+        lastSafetyGateReason: (map['lastSafetyGateReason'] as String?) ?? '',
       );
     } catch (_) {
       return const NativeEnforcementHealth();
+    }
+  }
+
+  Future<PaymentModeStatus> getPaymentModeStatus() async {
+    try {
+      final raw = await _channel.invokeMapMethod<dynamic, dynamic>(
+        'getPaymentModeStatus',
+      );
+      if (raw == null) return const PaymentModeStatus();
+      return PaymentModeStatus.fromMap(raw);
+    } catch (_) {
+      return const PaymentModeStatus();
+    }
+  }
+
+  Future<PaymentModeStatus> enablePaymentMode({
+    int? durationMinutes = 15,
+    String source = 'app',
+  }) async {
+    try {
+      final raw = await _channel.invokeMapMethod<dynamic, dynamic>(
+        'enablePaymentMode',
+        {
+          'durationMinutes': ?durationMinutes,
+          'source': source,
+        },
+      );
+      if (raw == null) return const PaymentModeStatus();
+      return PaymentModeStatus.fromMap(raw);
+    } catch (_) {
+      return const PaymentModeStatus();
+    }
+  }
+
+  Future<PaymentModeStatus> disablePaymentMode({
+    String source = 'app',
+  }) async {
+    try {
+      final raw = await _channel.invokeMapMethod<dynamic, dynamic>(
+        'disablePaymentMode',
+        {'source': source},
+      );
+      if (raw == null) return const PaymentModeStatus();
+      return PaymentModeStatus.fromMap(raw);
+    } catch (_) {
+      return const PaymentModeStatus();
+    }
+  }
+
+  Future<PaymentModeStatus> setOperatingMode(
+    String mode, {
+    String source = 'app',
+  }) async {
+    try {
+      final raw = await _channel.invokeMapMethod<dynamic, dynamic>(
+        'setOperatingMode',
+        {'mode': mode, 'source': source},
+      );
+      if (raw == null) return const PaymentModeStatus();
+      return PaymentModeStatus.fromMap(raw);
+    } catch (_) {
+      return const PaymentModeStatus();
+    }
+  }
+
+  Future<Map<String, dynamic>> getCompatibilityDiagnostics() async {
+    try {
+      final raw = await _channel.invokeMapMethod<dynamic, dynamic>(
+        'getCompatibilityDiagnostics',
+      );
+      if (raw == null) return const {};
+      return raw.map((k, v) => MapEntry(k.toString(), v));
+    } catch (_) {
+      return const {};
     }
   }
 

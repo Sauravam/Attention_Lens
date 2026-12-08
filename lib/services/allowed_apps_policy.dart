@@ -34,6 +34,7 @@ class AllowedAppsPolicy {
 
   /// SharedPreferences keys used cleanly by Allowed Apps.
   static const String kAllowedDefaultsVersion = 'allowed_defaults_version';
+  static const String kFinancialDefaultsVersion = 'allowed_financial_defaults_v';
   static const String kUserRemovedPackages = 'allowed_user_removed_v1';
   static const String kKnownInstalledPackages = 'allowed_known_packages_v1';
   static const String kPromptedNewPackages = 'allowed_prompted_new_apps_v1';
@@ -175,6 +176,7 @@ class AllowedAppsPolicy {
             entry.app.installTimeMs > 0 &&
             entry.app.installTimeMs >=
                 nowMs - kRecentlyInstalledWindow.inMilliseconds,
+      AllowedFilterOption.financial => entry.isFinancial,
       AllowedFilterOption.deepWork => entry.categoryId == 'deep_work',
       AllowedFilterOption.learning => entry.categoryId == 'learning',
       AllowedFilterOption.utility => entry.categoryId == 'utility',
@@ -282,6 +284,7 @@ class AllowedAppsPolicy {
         categorySource: r['categorySource'] as String? ?? 'heuristic',
         todayMinutes: (r['todayMinutes'] as num?)?.toInt() ?? 0,
         isSystemEssential: r['isSystemEssential'] as bool? ?? false,
+        isFinancial: r['isFinancial'] as bool? ?? false,
         rule: (r['hasRule'] as bool? ?? false)
             ? AllowedAppRule(
                 packageId: r['appKey'] as String? ?? '',
