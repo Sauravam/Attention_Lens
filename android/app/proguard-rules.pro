@@ -1,35 +1,20 @@
-# Flutter
--keep class io.flutter.app.** { *; }
--keep class io.flutter.plugin.**  { *; }
--keep class io.flutter.util.**  { *; }
--keep class io.flutter.view.**  { *; }
--keep class io.flutter.**  { *; }
--keep class io.flutter.plugins.**  { *; }
+# Flutter embedding & plugin JNI entrypoints (narrowed for R8 shrinking)
+-keep class io.flutter.embedding.engine.FlutterJNI { *; }
+-keep class io.flutter.embedding.engine.plugins.** { *; }
+-keep class io.flutter.plugin.common.** { *; }
+-keep class io.flutter.view.FlutterCallbackInformation { *; }
 
-# TensorFlow Lite — keep ALL tflite classes to prevent R8 stripping
--keep class org.tensorflow.** { *; }
--keep class org.tensorflow.lite.** { *; }
--keep class org.tensorflow.lite.gpu.** { *; }
--dontwarn org.tensorflow.lite.gpu.GpuDelegateFactory$Options
+# TensorFlow Lite (CPU runtime only; GPU delegate excluded in build.gradle.kts)
+-keep class org.tensorflow.lite.NativeInterpreterWrapper { *; }
+-keep class org.tensorflow.lite.Interpreter* { *; }
+-keep class org.tensorflow.lite.Tensor* { *; }
+-dontwarn org.tensorflow.lite.gpu.**
 -dontwarn org.tensorflow.lite.**
 
-# WorkManager
--keep class androidx.work.** { *; }
--keep class com.facebook.infer.annotation.** { *; }
-
-# Firebase Auth / Core
--keep class com.google.firebase.** { *; }
--dontwarn com.google.firebase.**
-
-# Flutter Local Notifications
--keep class com.dexterous.** { *; }
-
-# Shared Preferences
--keep class androidx.preference.** { *; }
-
-# Keep app entry points
--keep class com.attentionlens.attention_lens.** { *; }
+# Firebase / WorkManager / Local Notifications rely on their own AAR consumer-rules.pro.
+# Keep MainActivity & annotated keep classes cleanly while allowing R8 to strip unused symbols.
 -keep class com.attentionlens.attention_lens.MainActivity { *; }
+-keep @androidx.annotation.Keep class * { *; }
 
 # Flutter deferred components / Play Core optional classes (not used, avoid R8 warnings)
 -dontwarn com.google.android.play.core.splitcompat.**

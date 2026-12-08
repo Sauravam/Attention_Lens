@@ -628,16 +628,16 @@ class AttentionAccessibilityService : AccessibilityService() {
     }
 
     private fun collectLiveWindows(): List<LiveWindowInfo> {
-        val out = ArrayList<LiveWindowInfo>()
         try {
             val winList = windows
             if (!winList.isNullOrEmpty()) {
+                val out = ArrayList<LiveWindowInfo>(winList.size)
+                val rect = android.graphics.Rect()
                 for (w in winList) {
                     val root = w.root
                     val pkg = root?.packageName?.toString() ?: ""
                     safeRecycle(root)
 
-                    val rect = android.graphics.Rect()
                     w.getBoundsInScreen(rect)
                     val title = w.title?.toString() ?: ""
                     val isPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -663,9 +663,10 @@ class AttentionAccessibilityService : AccessibilityService() {
                         )
                     )
                 }
+                return out
             }
         } catch (_: Exception) {}
-        return out
+        return emptyList()
     }
 
     private fun safeRecycle(node: AccessibilityNodeInfo?, except: AccessibilityNodeInfo? = null) {

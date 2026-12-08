@@ -26,6 +26,14 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        resourceConfigurations += listOf("en")
+    }
+
+    packaging {
+        jniLibs {
+            // TFLite categorizer runs strictly on CPU; omit unused 2.5 MB/ABI GPU delegate JNI.
+            excludes += listOf("**/libtensorflowlite_gpu_jni.so")
+        }
     }
 
     buildTypes {
@@ -56,6 +64,7 @@ flutter {
 dependencies {
     // Required for flutter_local_notifications core library desugaring
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:1.2.2")
+    debugImplementation("com.squareup.leakcanary:leakcanary-android:2.14")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20180813")
 }

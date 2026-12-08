@@ -27,9 +27,9 @@ As described in [pubspec.yaml](file:///home/saurav/Documents/Attention_Lens/pubs
 | 6    | **Focus Timer** — Pomodoro-style sessions with 15/25/45/60-min presets, category tagging, wall-clock persistence, completion notification | `TimerScreen`                                                | [timer_screen.dart](file:///home/saurav/Documents/Attention_Lens/lib/screens/timer/timer_screen.dart), [timer_provider.dart](file:///home/saurav/Documents/Attention_Lens/lib/providers/timer_provider.dart) |
 | 7    | **Insights** — Weekly bar chart (7-day trend), category progress bars, top apps today | `InsightsScreen`                                             | [insights_screen.dart](file:///home/saurav/Documents/Attention_Lens/lib/screens/insights/insights_screen.dart), [insights_provider.dart](file:///home/saurav/Documents/Attention_Lens/lib/providers/insights_provider.dart) |
 | 8    | **Budget Planner** — Category-level slider allocation, segmented donut ring, used/limit display, weekend mode toggle, "Commit Budget" CTA | `BudgetPlannerScreen`                                        | [budget_planner_screen.dart](file:///home/saurav/Documents/Attention_Lens/lib/screens/budget/budget_planner_screen.dart), [budget_provider.dart](file:///home/saurav/Documents/Attention_Lens/lib/providers/budget_provider.dart) |
-| 9    | **Soft Nudges** (80% threshold SnackBar) + **Hard Nudges** (100% full-screen animated overlay + system alert window) | `NudgeScreen`, `BudgetAlertOverlay`, `HardNudgeOverlayService` | [nudge_screen.dart](file:///home/saurav/Documents/Attention_Lens/lib/screens/nudges/nudge_screen.dart), [budget_alert_overlay.dart](file:///home/saurav/Documents/Attention_Lens/lib/widgets/budget_alert_overlay.dart), [hard_nudge_overlay.dart](file:///home/saurav/Documents/Attention_Lens/lib/services/hard_nudge_overlay.dart), [nudge_provider.dart](file:///home/saurav/Documents/Attention_Lens/lib/providers/nudge_provider.dart) |
+| 9    | **Soft Nudges** (80% threshold SnackBar) + **Budget Overdrawn Interventions** (system-safe native overlay + Accessibility gate + Focus redirect + `NudgeScreen`) | `NudgeScreen`, `BudgetAlertOverlay`, `BlockOverlayManager` | [nudge_screen.dart](file:///home/saurav/Documents/Attention_Lens/lib/screens/nudges/nudge_screen.dart), [budget_alert_overlay.dart](file:///home/saurav/Documents/Attention_Lens/lib/widgets/budget_alert_overlay.dart), [BlockOverlayManager.kt](file:///home/saurav/Documents/Attention_Lens/android/app/src/main/kotlin/com/attentionlens/attention_lens/BlockOverlayManager.kt), [nudge_provider.dart](file:///home/saurav/Documents/Attention_Lens/lib/providers/nudge_provider.dart) |
 | 10   | **Equivalent Activity Mapping** — Maps overspend time to real-world alternatives ("In that time you could have walked 1km") | `EquivalentActivityService`                                  | [equivalent_activity_service.dart](file:///home/saurav/Documents/Attention_Lens/lib/services/equivalent_activity_service.dart) |
-| 11   | **Settings Hub & Allowed Apps** — Complete launcher-visible Allowed Apps manager (defaults, system locks, suggestions, Focus-only & Daily Allowance modes, anti-bypass cooldown/midnight rules, presets, bulk Undo), theme toggle, account, notification prefs, local JSON export/import, sign-out | `AllowedAppsScreen`, `SettingsScreen`, `AccountScreen`, `NotificationsScreen` | [allowed_apps_screen.dart](file:///home/saurav/Documents/Attention_Lens/lib/screens/settings/allowed_apps_screen.dart), [allowed_apps_service.dart](file:///home/saurav/Documents/Attention_Lens/lib/services/allowed_apps_service.dart), [settings_screen.dart](file:///home/saurav/Documents/Attention_Lens/lib/screens/settings/settings_screen.dart), [account_screen.dart](file:///home/saurav/Documents/Attention_Lens/lib/screens/settings/account_screen.dart), [notifications_screen.dart](file:///home/saurav/Documents/Attention_Lens/lib/screens/settings/notifications_screen.dart) |
+| 11   | **Settings Hub, Allowed Apps & Banking Compatibility** — Launcher-visible Allowed Apps manager (defaults, Financial/UPI editable section, system locks, suggestions, Focus-only & Daily Allowance modes, anti-bypass cooldown/midnight rules, presets, bulk Undo), 3 operating modes (`Full`, `Basic`, `Payment-safe`), 15m Payment Mode toggle (6/day cap), `"Trouble opening banking/UPI apps?"` troubleshooter & redacted exporter, theme toggle, account, notification prefs, local JSON export/import | `AllowedAppsScreen`, `CompatibilityTroubleshooterScreen`, `SettingsScreen`, `PermissionsProtectionScreen` | [allowed_apps_screen.dart](file:///home/saurav/Documents/Attention_Lens/lib/screens/settings/allowed_apps_screen.dart), [compatibility_troubleshooter_screen.dart](file:///home/saurav/Documents/Attention_Lens/lib/screens/settings/compatibility_troubleshooter_screen.dart), [protection_mode_service.dart](file:///home/saurav/Documents/Attention_Lens/lib/services/protection_mode_service.dart), [financial_apps_service.dart](file:///home/saurav/Documents/Attention_Lens/lib/services/financial_apps_service.dart) |
 
 > [!NOTE]
 > A previously prototyped Parental Controls module (mock child profiles, lockdown windows, and extension requests) was intentionally removed from scope to keep the codebase focused on solo-user digital wellbeing.
@@ -59,12 +59,11 @@ The system classifies every installed app into exactly one of five attention cat
 
 ### 2.2 State Management
 
-| Package               | Version  | Role                        |
-| --------------------- | -------- | --------------------------- |
-| `flutter_riverpod`    | `^2.6.1` | Primary state management    |
-| `riverpod_annotation` | `^2.6.1` | Code-generation annotations |
+| Package               | Version  | Role                     |
+| --------------------- | -------- | ------------------------ |
+| `flutter_riverpod`    | `^2.6.1` | Primary state management |
 
-The app uses `StateNotifier`, `AsyncNotifier`, `FutureProvider.family`, `StreamProvider`, and `Provider` patterns throughout. Key state classes: `CategoriesNotifier`, `ActiveBudgetNotifier`, `TimerNotifier`, `NudgeNotifier`, `UsagePermissionNotifier`, `OutlierNotifier`, `InsightsNotifier`.
+The app uses `StateNotifier`, `AsyncNotifier`, `FutureProvider.family`, `StreamProvider`, and `Provider` patterns throughout. Key state classes: `CategoriesNotifier`, `ActiveBudgetNotifier`, `TimerNotifier`, `NudgeNotifier`, `UsagePermissionNotifier`, `OutlierNotifier`, `ProtectionModeNotifier`, `PermissionProtectionNotifier`.
 
 ### 2.3 Navigation
 
@@ -76,12 +75,11 @@ The routing architecture (in [app_router.dart](file:///home/saurav/Documents/Att
 
 ### 2.4 Cloud Backend (Firebase)
 
-| Service         | Package           | Version   |
-| --------------- | ----------------- | --------- |
-| Firebase Core   | `firebase_core`   | `^3.12.1` |
-| Firebase Auth   | `firebase_auth`   | `^5.5.1`  |
-| Cloud Firestore | `cloud_firestore` | `^5.6.5`  |
-| Google Sign-In  | `google_sign_in`  | `^6.2.2`  |
+| Service        | Package         | Version   |
+| -------------- | --------------- | --------- |
+| Firebase Core  | `firebase_core` | `^3.15.2` |
+| Firebase Auth  | `firebase_auth` | `^5.7.0`  |
+| Google Sign-In | `google_sign_in`| `^6.3.0`  |
 
 Firebase project ID: `attention-lens` (from [firebase.json](file:///home/saurav/Documents/Attention_Lens/firebase.json)).
 
@@ -627,6 +625,19 @@ The repository contains the full reproducible training, export, and evaluation p
 4. **Working Header Profile Avatar ([profile_avatar_button.dart](file:///home/saurav/Documents/Attention_Lens/lib/widgets/profile_avatar_button.dart), [app_header.dart](file:///home/saurav/Documents/Attention_Lens/lib/widgets/app_header.dart)):**
    - Replaced static header person icons on Dashboard, Statement, Insights, and Settings with `ProfileAvatarButton` (`>= 48dp` target, `"Profile and account"` semantics, downscaled cached network avatar or theme-safe initials fallback, subtle Partial/Off status dot, and `420ms` double-tap guard pushing `AppRoutes.account` once), alongside a `Permissions & Protection` shortcut in `AccountScreen`.
 
+### 7.5 v1.7 System Additions (System-Safe Gate, Banking/UPI Modes, Optimisation & Cleanup)
+
+1. **Positive System-Safe Enforcement Gate ([SystemWindowSafetyGate.kt](file:///home/saurav/Documents/Attention_Lens/android/app/src/main/kotlin/com/attentionlens/attention_lens/SystemWindowSafetyGate.kt), [NeverBlockCatalog.kt](file:///home/saurav/Documents/Attention_Lens/android/app/src/main/kotlin/com/attentionlens/attention_lens/NeverBlockCatalog.kt), [SingleOverlayCoordinator.kt](file:///home/saurav/Documents/Attention_Lens/android/app/src/main/kotlin/com/attentionlens/attention_lens/SingleOverlayCoordinator.kt), [OverdrawnDecisionEngine.kt](file:///home/saurav/Documents/Attention_Lens/android/app/src/main/kotlin/com/attentionlens/attention_lens/OverdrawnDecisionEngine.kt)):**
+   - Replaced cache-driven deny-list fallback with `evaluateLiveWindows()` operating on the live `AccessibilityService.getWindows()` tree (type, layer, focus, bounds, title): overlays require an explicitly categorized `social`/`entertainment` top-most focused app (unknown packages return `null`) while blocking overlays over any system dialog, Notification Shade, Quick Settings, Accessibility shortcut/button/menu, IME, Settings, lock screen, Google Sign-In/Credential Manager/One Tap, OEM sidebars (`com.vivo.upslide`, Samsung Edge Panel, MIUI Security/Floating, ColorOS/Oplus/Realme/OnePlus/Motorola sidebars), or Attention Lens OAuth windows.
+   - Clamped overlay windows to strict safe-area insets (never covering status bar, navigation bar, IME, or gesture edges), added ~500ms live verify & `2.5s` max unverified timeout, guaranteed teardown on `onUnbind`/screen-off/user-switch, enforced single-source overlay exclusivity via `WeakReference`-backed `SingleOverlayCoordinator`, and fixed `AttentionMonitorService` stale `UsageStats` lag.
+2. **Banking/UPI Compatibility, Operating Modes & Diagnostics ([FinancialAppsCatalog.kt](file:///home/saurav/Documents/Attention_Lens/android/app/src/main/kotlin/com/attentionlens/attention_lens/FinancialAppsCatalog.kt), [RuntimeSafetyResolver.kt](file:///home/saurav/Documents/Attention_Lens/android/app/src/main/kotlin/com/attentionlens/attention_lens/RuntimeSafetyResolver.kt), [PaymentModeManager.kt](file:///home/saurav/Documents/Attention_Lens/android/app/src/main/kotlin/com/attentionlens/attention_lens/PaymentModeManager.kt), [AttentionProtectionTileService.kt](file:///home/saurav/Documents/Attention_Lens/android/app/src/main/kotlin/com/attentionlens/attention_lens/AttentionProtectionTileService.kt), [protection_mode_service.dart](file:///home/saurav/Documents/Attention_Lens/lib/services/protection_mode_service.dart), [compatibility_troubleshooter_screen.dart](file:///home/saurav/Documents/Attention_Lens/lib/screens/settings/compatibility_troubleshooter_screen.dart)):**
+   - Added [assets/financial_apps.json](file:///home/saurav/Documents/Attention_Lens/assets/financial_apps.json) + runtime `upi://pay` and NFC HCE discovery, zero Accessibility node inspection + `10s` post-exit cool-down, head-up/`fullScreenIntent` suppression across native `ExactAlarmReceiver`, Dart `BackgroundWorker`, and `NudgeService`, plus editable `Financial, UPI & banking` section and `Financial & Banking` filter chip in Allowed Apps.
+   - Added 3 selectable operating modes (`Full`, `Basic (No Accessibility)`, `Payment / Minimal`) with optional Accessibility onboarding (`AccessibilityGuardScreen`), one-tap **Payment Mode** (`15m` max, `6/day` cap, `disableSelf()`, Quick Settings tile, FGS action, `"Back to full protection"` notification, SQLite `protection_events` logging, and Export v2 sync), and routed `NotificationsScreen` `"Live Usage Monitor Service"` through the 10-minute cooldown guard (`toggleProtectionFeatureWithGuard`).
+   - Built [CompatibilityTroubleshooterScreen](file:///home/saurav/Documents/Attention_Lens/lib/screens/settings/compatibility_troubleshooter_screen.dart) (`"Trouble opening banking/UPI apps?"`) with live 5-point checks, FAQ, and [CompatibilityReportService](file:///home/saurav/Documents/Attention_Lens/lib/services/compatibility_report_service.dart) exporting redacted diagnostic JSON to Downloads; documented architecture in [docs/banking_compatibility.md](file:///home/saurav/Documents/Attention_Lens/docs/banking_compatibility.md).
+3. **Codebase Cleanup, R8 Shrinking & Optimisation ([docs/cleanup_report.md](file:///home/saurav/Documents/Attention_Lens/docs/cleanup_report.md), [docs/performance_report_v1.7.md](file:///home/saurav/Documents/Attention_Lens/docs/performance_report_v1.7.md), [scripts/soak_test.sh](file:///home/saurav/Documents/Attention_Lens/scripts/soak_test.sh)):**
+   - Staged cleanup removed 132 tracked AudioRelay/JDK files (`-1.4 GB` repo delta), 9 dead Dart files, 11 unused direct deps, `jcenter()`/Jetifier, duplicate launcher assets/fonts, and fixed `:app:lintDebug` `[MissingClass]`.
+   - Narrowed [proguard-rules.pro](file:///home/saurav/Documents/Attention_Lens/android/app/proguard-rules.pro), excluded unused `**/libtensorflowlite_gpu_jni.so` (`-2.50 MB/ABI`), pruned resources to `en`, enabled `--obfuscate --split-debug-info=build/symbols` (cutting `arm64-v8a` release APK `-21.07%` to `26.37 MB`, `classes.dex` `-44.5%`, `resources.arsc` `-88.0%`), and added debug `StrictMode` + `LeakCanary` (`DebugApplication.kt`).
+
 ------
 
 ## Appendix A: Complete File Manifest
@@ -638,76 +649,73 @@ lib/
 ├── router/
 │   ├── app_router.dart                          # GoRouter config + timer query-param deep links
 │   └── app_shell.dart                           # ShellRoute with 5-tab bottom nav
-├── models/                                      # 13 data models
+├── models/                                      # 11 data models
 │   ├── allowed_app.dart                         ├── app_usage_entry.dart
 │   ├── burn_rate.dart                           ├── category.dart
-│   ├── category_correction.dart                 ├── category_suggestion.dart
-│   ├── notification_preferences.dart            ├── nudge_event.dart
-│   ├── risk_prediction.dart                     ├── usage_log.dart
-│   ├── user_budget.dart                         ├── user_profile.dart
-│   └── weekly_insight.dart
+│   ├── category_suggestion.dart                 ├── notification_preferences.dart
+│   ├── nudge_event.dart                         ├── risk_prediction.dart
+│   ├── usage_log.dart                           ├── user_budget.dart
+│   └── user_profile.dart
 ├── providers/                                   # 14 Riverpod provider modules
 │   ├── accessibility_provider.dart              ├── allowed_apps_provider.dart
 │   ├── auth_provider.dart                       ├── budget_provider.dart
-│   ├── categorization_provider.dart             ├── coaching_provider.dart
-│   ├── insights_provider.dart                   ├── notification_prefs_provider.dart
-│   ├── nudge_provider.dart                      ├── onboarding_provider.dart
-│   ├── permission_provider.dart                 ├── risk_prediction_provider.dart
+│   ├── coaching_provider.dart                   ├── insights_provider.dart
+│   ├── notification_prefs_provider.dart         ├── nudge_provider.dart
+│   ├── onboarding_provider.dart                 ├── permission_provider.dart
+│   ├── protection_mode_provider.dart            ├── risk_prediction_provider.dart
 │   ├── timer_provider.dart                      └── usage_provider.dart
-├── repositories/                                # 5 repository modules
-│   ├── auth_repository.dart (active)            ├── budget_repository.dart
-│   ├── insights_repository.dart                 ├── nudge_repository.dart
-│   └── usage_repository.dart
-├── services/                                    # 27 services
-│   ├── accessibility_bridge_service.dart        # Accessibility, permission events/bundle, notification settings & native snapshot bridge
+├── repositories/                                # 1 repository module
+│   └── auth_repository.dart
+├── services/                                    # 29 services
+│   ├── accessibility_bridge_service.dart        # Accessibility, permission events, Payment Mode & native snapshot bridge
 │   ├── alarm_scheduler_service.dart             # AlarmManager, FGS & anti-bypass cooldown native bridge
 │   ├── allowed_apps_policy.dart                 # Anti-bypass cooldown/midnight rules, diacritic search, filter/sort, presets, suggestions
-│   ├── allowed_apps_service.dart                # Versioned defaults engine, 30d restore & batched install prompts
+│   ├── allowed_apps_service.dart                # Versioned defaults engine, financial defaults, 30d restore & batched install prompts
 │   ├── app_icon_service.dart                    # Shared lazy batched icon loader + 140-entry RAM LRU cache
 │   ├── auto_categorization_service.dart         # 7-tier v2 pipeline (curated DB + OS category + TFLite + parity)
-│   ├── background_worker.dart                   # WorkManager isolate + effective budget & snapshot reconciliation
+│   ├── background_worker.dart                   # WorkManager isolate + effective budget, snapshot reconciliation & Payment cooldown check
 │   ├── budget_coach_service.dart                # Deep Work/Learning pace & check-in scheduler
 │   ├── budget_rules_service.dart                # Per-UID draft vs committed lock, effective budgets, 0m min, 10h/24h limits
 │   ├── budget_service.dart                      # Pure budget computation (spent >= limit overspend check)
+│   ├── compatibility_report_service.dart        # Redacted Banking/UPI compatibility JSON builder & Downloads exporter
 │   ├── content_classifier.dart                  # On-device EN/Hindi/Hinglish & 783-domain classifier + ContentSessionTracker
 │   ├── enforcement_snapshot_service.dart        # Unified native enforcement snapshot, protection toggles, cooldown drain & self-heal
 │   ├── equivalent_activity_service.dart         # Overspend -> activity mapping
-│   ├── export_service.dart                      # AI Export 2.0.0 (+ protection_events & opt-in content overrides in compute()) + SAF importer
+│   ├── export_service.dart                      # AI Export 2.0.0 (+ protection_events, operating_mode & opt-in content overrides) + SAF importer
+│   ├── financial_apps_service.dart              # Verified UPI, banking, broker, wallet & 2FA package catalog + heuristics
 │   ├── habit_detection_service.dart             # 4-of-7 habit windows & 10-min prevention
-│   ├── hard_nudge_overlay.dart                  # Emergency Flutter overlay fallback (cooldown removed)
 │   ├── local_db_service.dart                    # SQLite DB v7 (WAL + allowed_apps + content_type + protection_events + covering indexes)
-│   ├── nudge_service.dart                       # Notifications + Focus Timer actions
+│   ├── nudge_service.dart                       # Notifications + Focus Timer actions + financial/payment suppression
 │   ├── overdrawn_presentation_coordinator.dart  # Idempotent overdrawn guard + /nudge/hard route normalization
 │   ├── permission_guidance.dart                 # Vendor OEM steps, Restricted Settings helper & DebouncedAction
 │   ├── pre_exhaustion_service.dart              # 5-min pre-exhaustion projection
+│   ├── protection_mode_service.dart             # 3 operating modes (Full/Basic/Payment-safe) & 6/day 15m Payment Mode state machine
 │   ├── protection_policy.dart                   # Pure protection health summary, dependency blockers & anti-bypass cooldown rules
 │   ├── risk_prediction_service.dart             # EMA risk engine
 │   ├── suggestion_engine.dart                   # >=8-variant non-repeating contextual templates
 │   ├── usage_aggregation_service.dart           # Single source of truth for Dashboard, Statement, Insights, Worker & Snapshot totals
 │   ├── usage_overlap_calculator.dart            # Split-screen overlap interval deduplicator
 │   └── usage_tracking_service.dart              # UsageStats, queryEvents, detailed multi-profile apps & persistent icon thumbnails
-├── screens/                                     # 15 screens (split-screen & 1.5x font scale responsive)
-├── widgets/                                     # 18 reusable widgets (incl. AppIcon, ProfileAvatarButton, AllowedAppBottomSheet, StatusBanner)
+├── screens/                                     # 16 screens (incl. CompatibilityTroubleshooterScreen)
+├── widgets/                                     # 17 reusable widgets (incl. AppIcon, ProfileAvatarButton, AllowedAppBottomSheet, StatusBanner)
 └── theme/                                       # 5 theme files (WCAG AA semantic tokens + opaque Neubrutalism)
 
 docs/
+├── banking_compatibility.md                     # Banking/UPI troubleshooting, operating modes & FAQ
 ├── categorization_report.md                     # 350-app benchmark confusion matrix & v1.4 accuracy report
+├── cleanup_report.md                            # 6-stage codebase cleanup & secrets audit report
 ├── content_classification_report.md             # 228-case EN/Hindi/Hinglish + domain content classifier benchmark report
 ├── export_schema_v2.json                        # JSON Schema Draft 2020-12 for Export v2.0.0
-├── performance_report.md                        # --profile baseline vs post-fix & split-per-abi release sizes
+├── performance_report.md                        # v1.6 --profile baseline vs post-fix & split-per-abi release sizes
+├── performance_report_v1.7.md                   # v1.7 APK, R8, GPU JNI exclusion & binary tree attribution report
 ├── sample_export_v2.json                        # Reference sample v2.0.0 export payload
 ├── screenshots/                                 # Before/after light & dark UI verification captures (v1.4, v1.5, v1.6)
 └── ui_audit.md                                  # Screenshots O/A/B/C/D UI/contrast audit & gallery
 
-ml_training/                                     # Reproducible ML pipeline
-├── README.md                                    ├── MODEL_CARD.md
-├── requirements.txt                             ├── common.py
-├── build_dataset.py                             ├── build_vocab.py
-├── train.py                                     ├── export_tflite.py
-├── evaluate.py                                  ├── data/ (train.csv, val.csv, test_heldout.csv)
-└── results/ (metrics.json, confusion_matrix.png, dataset_summary.json, export_summary.json)
+scripts/
+└── soak_test.sh                                 # 30-minute ADB soak test & StrictMode/LeakCanary sampler
 
-test/                                            # 23 Dart unit/widget/golden suites + fixtures
+test/                                            # 24 Dart unit/widget/golden suites + fixtures
 ├── allowed_apps_test.dart                       ├── allowed_apps_widget_test.dart
 ├── app_icon_widget_test.dart                    ├── auto_categorization_test.dart
 ├── background_worker_test.dart                  ├── budget_lock_v2_test.dart
@@ -716,40 +724,49 @@ test/                                            # 23 Dart unit/widget/golden su
 ├── export_service_test.dart                     ├── habit_and_coach_test.dart
 ├── onboarding_gate_test.dart                    ├── overdrawn_presentation_test.dart
 ├── permission_ux_test.dart                      ├── pre_exhaustion_test.dart
-├── profile_header_test.dart                     ├── split_screen_layout_test.dart
-├── suggestion_engine_test.dart                  ├── ui_v1_4_golden_test.dart
-├── usage_aggregation_test.dart                  ├── usage_overlap_test.dart
-├── widget_test.dart                             ├── data/ (app_category_eval.json, content_eval.json)
+├── profile_header_test.dart                     ├── protection_mode_test.dart
+├── split_screen_layout_test.dart                ├── suggestion_engine_test.dart
+├── ui_v1_4_golden_test.dart                     ├── usage_aggregation_test.dart
+├── usage_overlap_test.dart                      ├── widget_test.dart
+├── data/ (app_category_eval.json, content_eval.json)
 ├── assets/golden_parity.json                    └── goldens/ (allowed_apps, statement, insights PNGs)
 
-android/app/src/main/
-├── AndroidManifest.xml                          # Permissions, receivers, FGS, FileProvider, Accessibility, <queries>
-├── assets/fonts/                                # SpaceGrotesk-Regular/Medium/Bold.ttf (native overlay)
-├── res/values/strings.xml                       # Accessibility disclosure string
-├── res/xml/accessibility_service_config.xml     # Interactive windows + view IDs config
-├── res/xml/file_paths.xml                       # FileProvider paths for <= API 28 Downloads export
-└── kotlin/com/attentionlens/attention_lens/     # 17 Kotlin modules
-    ├── MainActivity.kt                          ├── AttentionAccessibilityService.kt
-    ├── BlockOverlayManager.kt                   ├── BlockOverlaySpec.kt
-    ├── AttentionMonitorService.kt               ├── OverdrawnDecisionEngine.kt
-    ├── NativeSnapshotStore.kt                   ├── InstalledAppInspector.kt
-    ├── AlarmHelper.kt                           ├── ExactAlarmReceiver.kt
-    ├── BootRescheduleReceiver.kt                ├── NotificationActionReceiver.kt
-    ├── NotificationChannelsHelper.kt            ├── UsageOverlapHelper.kt
-    ├── NativeContentRules.kt                    ├── ActiveWindowRegistry.kt
-    └── ExportStorageHelper.kt
+android/app/src/
+├── debug/kotlin/com/attentionlens/attention_lens/
+│   └── DebugApplication.kt                      # Debug-only StrictMode + LeakCanary initializer
+└── main/
+    ├── AndroidManifest.xml                      # Permissions, receivers, FGS, QS Tile, FileProvider, Accessibility, <queries>
+    ├── res/values/strings.xml                   # Accessibility disclosure string
+    ├── res/xml/accessibility_service_config.xml # Interactive windows + view IDs config
+    ├── res/xml/file_paths.xml                   # FileProvider paths for <= API 28 Downloads export
+    └── kotlin/com/attentionlens/attention_lens/ # 24 Kotlin modules
+        ├── ActiveWindowRegistry.kt              ├── AlarmHelper.kt
+        ├── AttentionAccessibilityService.kt     ├── AttentionMonitorService.kt
+        ├── AttentionProtectionTileService.kt    ├── BlockOverlayManager.kt
+        ├── BlockOverlaySpec.kt                  ├── BootRescheduleReceiver.kt
+        ├── ExactAlarmReceiver.kt                ├── ExportStorageHelper.kt
+        ├── FinancialAppsCatalog.kt              ├── InstalledAppInspector.kt
+        ├── MainActivity.kt                      ├── NativeContentRules.kt
+        ├── NativeSnapshotStore.kt               ├── NeverBlockCatalog.kt
+        ├── NotificationActionReceiver.kt        ├── NotificationChannelsHelper.kt
+        ├── OverdrawnDecisionEngine.kt           ├── PaymentModeManager.kt
+        ├── RuntimeSafetyResolver.kt             ├── SingleOverlayCoordinator.kt
+        ├── SystemWindowSafetyGate.kt            └── UsageOverlapHelper.kt
 android/app/src/test/kotlin/com/attentionlens/attention_lens/
 ├── BlockOverlaySpecTest.kt                      # Pure Kotlin overlay copy, layout & WCAG contrast JUnit tests
 ├── InstalledAppInspectorTest.kt                 # Multi-profile deduplication & OS role holder unit tests
-└── OverdrawnDecisionEngineTest.kt               # JVM JUnit suite covering native enforcement & Allowed Apps modes
+├── OverdrawnDecisionEngineTest.kt               # JVM JUnit suite covering native enforcement & Allowed Apps modes
+└── SystemWindowSafetyGateTest.kt                # 40 JVM tests covering OS safety gate, sidebars, banking & Payment Mode
 
 assets/allowed_defaults.json                     # Versioned essentials defaults, OEM variants & preset packages
 assets/app_category_db.json                      # Bundled 1,170-app curated lookup database
 assets/content_keywords.json                     # Versioned v2 EN/Hindi/Hinglish content keyword & channel rules
 assets/content_rules.json                        # Multi-signal content weights, Reddit subs & focus-music rules
 assets/domain_categories.json                    # 783 curated domain category & content-type rules
+assets/financial_apps.json                       # Verified UPI, Indian banking, broker, wallet & 2FA packages/hints
 assets/fonts/                                    # Bundled SpaceGrotesk-Regular/Medium/SemiBold/Bold.ttf
 assets/models/categorizer.tflite                 # Quantized TFLite binary (297,400 bytes / 290.43 KB)
 assets/models/vocab.txt                          # 5,771-token vocabulary
+assets/never_block.json                          # Authoritative OS, Settings, Auth, Accessibility & OEM sidebar exclusions
 firestore.rules                                  # 94 lines — owner-only, append-only, default-deny
 ```
