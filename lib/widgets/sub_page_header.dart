@@ -47,7 +47,9 @@ class SubPageHeader extends StatelessWidget {
           const SizedBox(width: 12),
 
           // Brand name
-          Expanded(
+          Flexible(
+            fit: FlexFit.loose,
+            flex: 4,
             child: Text(
               'Attention Lens',
               maxLines: 1,
@@ -63,16 +65,19 @@ class SubPageHeader extends StatelessWidget {
           const SizedBox(width: 8),
 
           // Page title
-          Flexible(
+          Expanded(
+            flex: 5,
             child: Text(
               pageTitle.toUpperCase(),
-              maxLines: 1,
+              textAlign: TextAlign.end,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: AppTypography.spaceGrotesk(
-                fontSize: 13,
+                fontSize: 12,
                 fontWeight: FontWeight.w600,
                 color: isLight ? AppColors.lightSubtext : AppColors.darkSubtext,
-                letterSpacing: 1.0,
+                letterSpacing: 0.5,
+                height: 1.15,
               ),
             ),
           ),

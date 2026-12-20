@@ -172,5 +172,15 @@
             <action android:name="android.intent.action.SEND"/>
             <data android:mimeType="application/json"/>
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="upi"/>
+        </intent>
+        <intent>
+            <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE"/>
+        </intent>
+        <intent>
+            <action android:name="android.nfc.cardemulation.action.OFF_HOST_APDU_SERVICE"/>
+        </intent>
     </queries>
 </manifest>

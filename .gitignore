@@ -1,9 +1,7 @@
 # Miscellaneous
 *.class
-*.log
 *.pyc
 *.swp
-.DS_Store
 .atom/
 .build/
 .buildlog/
@@ -11,57 +9,97 @@
 .svn/
 .swiftpm/
 migrate_working_dir/
+.tmp/
 
-# IntelliJ related
+# OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+._*
+
+# Logs & crash dumps
+*.log
+hs_err_pid*.log
+*.hprof
+*.crash
+
+# IDEs & editor/agent folders
+.idea/
+.vscode/
+.agent/
+.agents/
+.gemini/
 *.iml
 *.ipr
 *.iws
-.idea/
 
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
-
-# Flutter/Dart/Pub related
+# Flutter / Dart / Pub
 **/doc/api/
 **/ios/Flutter/.last_build_id
 .dart_tool/
+.flutter-plugins
 .flutter-plugins-dependencies
 .pub-cache/
 .pub/
 /build/
+**/build/
+/build/symbols/
 /coverage/
 
-# Symbolication related
-app.*.symbols
+# Android / Gradle
+.gradle/
+android/.gradle/
+android/local.properties
+local.properties
+android/app/debug
+android/app/profile
+android/app/release
+android/app/src/main/java/
+android/gradle/wrapper/gradle-wrapper.jar
+android/gradlew
+android/gradlew.bat
 
-# Obfuscation related
+# Build, symbolication & archive outputs
+*.apk
+*.aab
+*.zip
+app.*.symbols
 app.*.map.json
 
-# Android Studio will place build artifacts here
-/android/app/debug
-/android/app/profile
-/android/app/release
+# Signing keys & local secrets (NEVER commit)
+android/key.properties
+key.properties
+**/*.jks
+*.jks
+**/*.keystore
+*.keystore
+**/*.p12
+*.p12
+**/*.key
+*.pem
+**/*service-account*.json
+**/*credentials*.json
+.env
+.env.*
 
-# ML training environment & raw downloaded datasets
+# Firebase local configuration (use *.example templates in repo)
+android/app/google-services.json
+ios/Runner/GoogleService-Info.plist
+lib/firebase_options.dart
+.firebaserc
+
+# Local databases & personal telemetry exports (NEVER commit)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+attention_lens_export*.json
+attention_lens_compat*.json
+attention_lens_overlay_doctor*.json
+
+# ML training local virtualenvs, caches & raw external downloads
 ml_training/.venv/
 ml_training/data/raw/
 ml_training/__pycache__/
 **/__pycache__/
-
-# Local temp, IDE, build & release artifacts
-.tmp/
-*.apk
-*.aab
-**/build/
-/build/symbols/
-
-# Signing keys & local secrets (never commit)
-key.properties
-**/*.jks
-**/*.keystore
-**/*.p12
-**/*service-account*.json
-.env
-.env.*

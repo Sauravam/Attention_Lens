@@ -20,11 +20,8 @@ object SingleOverlayCoordinator {
     @Volatile
     private var activeOwner: Owner = Owner.NONE
 
-    @Volatile
-    private var accessibilityOverlayRef: WeakReference<BlockOverlayManager>? = null
-
-    @Volatile
-    private var fallbackOverlayRef: WeakReference<BlockOverlayManager>? = null
+    private val accessibilityRefs = mutableListOf<WeakReference<BlockOverlayManager>>()
+    private val fallbackRefs = mutableListOf<WeakReference<BlockOverlayManager>>()
 
     @Volatile
     private var lastDismissAtMs: Long = 0L
@@ -32,38 +29,55 @@ object SingleOverlayCoordinator {
     @Volatile
     private var lastDismissedPkg: String? = null
 
+    private fun listFor(owner: Owner): MutableList<WeakReference<BlockOverlayManager>>? = when (owner) {
+        Owner.ACCESSIBILITY -> accessibilityRefs
+        Owner.MONITOR_FALLBACK -> fallbackRefs
+        Owner.NONE -> null
+    }
+
+    private fun pruneDeadLocked() {
+        accessibilityRefs.removeAll { it.get() == null }
+        fallbackRefs.removeAll { it.get() == null }
+    }
+
     @Synchronized
     fun register(owner: Owner, manager: BlockOverlayManager) {
-        when (owner) {
-            Owner.ACCESSIBILITY -> accessibilityOverlayRef = WeakReference(manager)
-            Owner.MONITOR_FALLBACK -> fallbackOverlayRef = WeakReference(manager)
-            Owner.NONE -> {}
+        val list = listFor(owner) ?: return
+        pruneDeadLocked()
+        if (list.none { it.get() === manager }) {
+            list.add(WeakReference(manager))
         }
     }
 
     @Synchronized
-    fun unregister(owner: Owner) {
-        when (owner) {
-            Owner.ACCESSIBILITY -> {
-                accessibilityOverlayRef?.get()?.dismiss("unregister")
-                accessibilityOverlayRef = null
-                if (activeOwner == Owner.ACCESSIBILITY) activeOwner = Owner.NONE
+    fun unregister(owner: Owner, manager: BlockOverlayManager? = null) {
+        val list = listFor(owner) ?: return
+        pruneDeadLocked()
+        val remaining = mutableListOf<WeakReference<BlockOverlayManager>>()
+        for (ref in list) {
+            val inst = ref.get() ?: continue
+            if (manager == null || inst === manager) {
+                inst.dismiss("unregister")
+            } else {
+                remaining.add(ref)
             }
-            Owner.MONITOR_FALLBACK -> {
-                fallbackOverlayRef?.get()?.dismiss("unregister")
-                fallbackOverlayRef = null
-                if (activeOwner == Owner.MONITOR_FALLBACK) activeOwner = Owner.NONE
-            }
-            Owner.NONE -> {}
+        }
+        list.clear()
+        list.addAll(remaining)
+        if (activeOwner == owner && list.none { it.get()?.isShowing() == true }) {
+            activeOwner = Owner.NONE
         }
     }
 
     @Synchronized
     fun claimOwnership(owner: Owner, targetPkg: String?, nowMs: Long = System.currentTimeMillis()): Boolean {
         if (owner == Owner.NONE) return false
+        if (activeOwner == owner) return true
         // Accessibility always preempts fallback monitor cleanly.
         if (owner == Owner.ACCESSIBILITY && activeOwner == Owner.MONITOR_FALLBACK) {
-            fallbackOverlayRef?.get()?.dismiss("preempted_by_accessibility")
+            for (ref in fallbackRefs) {
+                ref.get()?.dismiss("preempted_by_accessibility")
+            }
             activeOwner = Owner.NONE
         } else if (owner == Owner.MONITOR_FALLBACK &&
             (activeOwner == Owner.ACCESSIBILITY || AttentionAccessibilityService.instance != null)
@@ -93,15 +107,22 @@ object SingleOverlayCoordinator {
 
     @Synchronized
     fun dismissAll(reason: String) {
-        accessibilityOverlayRef?.get()?.dismiss(reason)
-        fallbackOverlayRef?.get()?.dismiss(reason)
+        pruneDeadLocked()
+        for (ref in accessibilityRefs) {
+            ref.get()?.dismiss(reason)
+        }
+        for (ref in fallbackRefs) {
+            ref.get()?.dismiss(reason)
+        }
         activeOwner = Owner.NONE
         lastDismissAtMs = System.currentTimeMillis()
     }
 
+    @Synchronized
     fun isAnyOverlayShowing(): Boolean {
-        return (accessibilityOverlayRef?.get()?.isShowing() == true) ||
-            (fallbackOverlayRef?.get()?.isShowing() == true)
+        pruneDeadLocked()
+        return accessibilityRefs.any { it.get()?.isShowing() == true } ||
+            fallbackRefs.any { it.get()?.isShowing() == true }
     }
 
     fun currentOwner(): Owner = activeOwner

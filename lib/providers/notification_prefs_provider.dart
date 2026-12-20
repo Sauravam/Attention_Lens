@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/notification_preferences.dart';
+import '../services/accessibility_bridge_service.dart';
 import '../services/alarm_scheduler_service.dart';
 import 'timer_provider.dart' show sharedPreferencesProvider;
 
@@ -16,6 +17,8 @@ const _kCoachEnabled = 'notif_coach_enabled';
 const _kFgMonitorEnabled = 'notif_fg_monitor_enabled';
 const _kContentDetectionPaused = 'content_detection_paused';
 const _kTreatFocusMusicAsDeepWork = 'treat_focus_music_as_deep_work';
+const _kOverlayBackgroundStyle = 'overlay_background_style';
+const _kPauseAudioOnOverlay = 'overlay_pause_audio_enabled';
 const _kQuietEnabled = 'notif_quiet_enabled';
 const _kQuietStart = 'notif_quiet_start';
 const _kQuietEnd = 'notif_quiet_end';
@@ -45,12 +48,16 @@ class NotificationPrefsNotifier extends StateNotifier<NotificationPreferences> {
     final nativePaused = prefs.getBool(_kContentDetectionPaused);
     final nativeFg = prefs.getBool(_kFgMonitorEnabled);
     final nativeFocusMusic = prefs.getBool(_kTreatFocusMusicAsDeepWork);
+    final nativeBgStyle = prefs.getString(_kOverlayBackgroundStyle);
+    final nativePauseAudio = prefs.getBool(_kPauseAudioOnOverlay);
     return parsed.copyWith(
       protectionEnabled: nativeProt ?? parsed.protectionEnabled,
       contentDetectionPaused: nativePaused ?? parsed.contentDetectionPaused,
       foregroundMonitorEnabled: nativeFg ?? parsed.foregroundMonitorEnabled,
       treatFocusMusicAsDeepWork:
           nativeFocusMusic ?? parsed.treatFocusMusicAsDeepWork,
+      overlayBackgroundStyle: nativeBgStyle ?? parsed.overlayBackgroundStyle,
+      pauseAudioOnOverlay: nativePauseAudio ?? parsed.pauseAudioOnOverlay,
     );
   }
 
@@ -65,6 +72,7 @@ class NotificationPrefsNotifier extends StateNotifier<NotificationPreferences> {
     state = next;
     await _prefs.setString(_kPrefsJsonKey, jsonEncode(next.toJson()));
     await _syncNativeFlags(next);
+    await AccessibilityBridgeService().refreshOverlaySettings();
 
     if (next.foregroundMonitorEnabled && next.protectionEnabled) {
       await _alarms.startMonitorService();
@@ -84,6 +92,14 @@ class NotificationPrefsNotifier extends StateNotifier<NotificationPreferences> {
     await _prefs.setBool(
       _kTreatFocusMusicAsDeepWork,
       p.treatFocusMusicAsDeepWork,
+    );
+    await _prefs.setString(
+      _kOverlayBackgroundStyle,
+      p.overlayBackgroundStyle,
+    );
+    await _prefs.setBool(
+      _kPauseAudioOnOverlay,
+      p.pauseAudioOnOverlay,
     );
     await _prefs.setBool(_kQuietEnabled, p.quietHoursEnabled);
     if (p.dndStartTime != null) {

@@ -304,9 +304,13 @@ class SuggestionEngine {
       final capName = ctx.categoryId == 'deep_work'
           ? 'Deep Work'
           : ctx.categoryId[0].toUpperCase() + ctx.categoryId.substring(1);
+      final targetName =
+          ctx.unfinishedLearningMinutes >= ctx.unfinishedDeepWorkMinutes
+              ? 'Learning'
+              : 'Deep Work';
       final actionHint = (ctx.unfinishedDeepWorkMinutes > 0 ||
               ctx.unfinishedLearningMinutes > 0)
-          ? 'Switch to 25m of $unfinishedTarget right now.'
+          ? 'Switch to 25m of $targetName right now.'
           : 'Swap the next break for $equiv.';
       formatted =
           'You\'re ${over}m over your ${ctx.allocatedMinutes}m $capName budget. $actionHint';

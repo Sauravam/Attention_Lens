@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../models/allowed_app.dart';
+import '../../providers/accessibility_provider.dart';
 import '../../providers/allowed_apps_provider.dart';
 import '../../providers/onboarding_provider.dart';
 import '../../providers/timer_provider.dart' show sharedPreferencesProvider;
@@ -9,6 +10,7 @@ import '../../router/app_router.dart';
 import '../../services/allowed_apps_policy.dart';
 import '../../services/auto_categorization_service.dart';
 import '../../services/budget_rules_service.dart';
+import '../../services/enforcement_snapshot_service.dart';
 import '../../services/local_db_service.dart';
 import '../../services/usage_tracking_service.dart';
 import '../../theme/app_colors.dart';
@@ -167,6 +169,11 @@ class _CategorizeAppsScreenState extends ConsumerState<CategorizeAppsScreen> {
       await ref
           .read(localDbServiceProvider)
           .saveCorrection(item.packageId, categoryId);
+      await EnforcementSnapshotService.buildAndSyncSnapshot(
+        prefs: ref.read(sharedPreferencesProvider),
+        db: ref.read(localDbServiceProvider),
+        bridge: ref.read(accessibilityBridgeServiceProvider),
+      );
     } catch (_) {}
   }
 
@@ -212,6 +219,13 @@ class _CategorizeAppsScreenState extends ConsumerState<CategorizeAppsScreen> {
 
     if (mounted) {
       setState(() => _bulkRunning = false);
+      try {
+        await EnforcementSnapshotService.buildAndSyncSnapshot(
+          prefs: ref.read(sharedPreferencesProvider),
+          db: ref.read(localDbServiceProvider),
+          bridge: ref.read(accessibilityBridgeServiceProvider),
+        );
+      } catch (_) {}
     }
   }
 

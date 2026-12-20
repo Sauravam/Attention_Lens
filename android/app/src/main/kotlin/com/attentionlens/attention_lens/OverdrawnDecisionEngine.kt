@@ -201,6 +201,15 @@ data class OverlayEvaluationResult(
     val activeCategoriesForAccounting: Set<String>,
     val activePackagesForAccounting: Set<String> = emptySet(),
     val gateReason: String? = null,
+    val reasonCode: String = if (blockedTargets.isNotEmpty()) "SHOWN" else "CATEGORY_NOT_OVERDRAWN",
+    val foregroundPackage: String? = null,
+    val foregroundSource: String = "none",
+    val resolvedCategory: String? = null,
+    val categorySource: String = "none",
+    val allowedMatch: Boolean = false,
+    val neverBlockMatch: Boolean = false,
+    val financialMatch: Boolean = false,
+    val matchDetail: String? = null,
 )
 
 object NativeEquivalentActivity {
@@ -250,6 +259,15 @@ class LiveSpendAccumulator {
         }
     }
 
+    fun reconcileExactSeconds(todayDate: String, exactSeconds: Map<String, Long>) {
+        ensureDate(todayDate)
+        for ((cat, sec) in exactSeconds) {
+            val clamped = sec.coerceAtLeast(0L)
+            val existing = liveSecondsByCategory[cat] ?: 0L
+            liveSecondsByCategory[cat] = max(existing, clamped)
+        }
+    }
+
     fun reconcileSyncedPackageMinutes(todayDate: String, syncedPackageMinutes: Map<String, Int>) {
         ensureDate(todayDate)
         for ((pkg, mins) in syncedPackageMinutes) {
@@ -257,6 +275,27 @@ class LiveSpendAccumulator {
             val existing = liveSecondsByPackage[pkg] ?: 0L
             liveSecondsByPackage[pkg] = max(existing, clampedSec)
         }
+    }
+
+    fun reconcilePackageExactSeconds(todayDate: String, exactSeconds: Map<String, Long>) {
+        ensureDate(todayDate)
+        for ((pkg, sec) in exactSeconds) {
+            val clamped = sec.coerceAtLeast(0L)
+            val existing = liveSecondsByPackage[pkg] ?: 0L
+            liveSecondsByPackage[pkg] = max(existing, clamped)
+        }
+    }
+
+    /** Debug-build-only helper used by Overlay Doctor to simulate near-limit live crossing. */
+    fun forceExactCategorySecondsForDebug(todayDate: String, cat: String, seconds: Long) {
+        ensureDate(todayDate)
+        liveSecondsByCategory[cat] = seconds.coerceAtLeast(0L)
+    }
+
+    /** Debug-build-only helper used by Overlay Doctor to clear per-package spend in tests. */
+    fun forceExactPackageSecondsForDebug(todayDate: String, pkg: String, seconds: Long) {
+        ensureDate(todayDate)
+        liveSecondsByPackage[pkg] = seconds.coerceAtLeast(0L)
     }
 
     /**
@@ -287,14 +326,29 @@ class LiveSpendAccumulator {
         return liveSecondsByCategory.mapValues { (_, sec) -> (sec / 60L).toInt() }
     }
 
+    fun effectiveSecondsMap(todayDate: String): Map<String, Long> {
+        ensureDate(todayDate)
+        return HashMap(liveSecondsByCategory)
+    }
+
     fun effectiveMinutesFor(todayDate: String, categoryId: String): Int {
         ensureDate(todayDate)
         return ((liveSecondsByCategory[categoryId] ?: 0L) / 60L).toInt()
     }
 
+    fun effectiveSecondsFor(todayDate: String, categoryId: String): Long {
+        ensureDate(todayDate)
+        return liveSecondsByCategory[categoryId] ?: 0L
+    }
+
     fun effectivePackageMinutesMap(todayDate: String): Map<String, Int> {
         ensureDate(todayDate)
         return liveSecondsByPackage.mapValues { (_, sec) -> (sec / 60L).toInt() }
+    }
+
+    fun effectivePackageSecondsMap(todayDate: String): Map<String, Long> {
+        ensureDate(todayDate)
+        return HashMap(liveSecondsByPackage)
     }
 
     fun effectivePackageMinutesFor(todayDate: String, packageId: String): Int {
@@ -818,6 +872,24 @@ class OverdrawnDecisionEngine(
         }.toSet()
         contentPendingSinceMs.keys.retainAll(currentPkgs)
 
+        val diagWin = liveWindows.firstOrNull {
+            it.type == LiveWindowInfo.TYPE_APPLICATION && it.isFocused
+        } ?: liveWindows.firstOrNull {
+            it.type == LiveWindowInfo.TYPE_APPLICATION && it.isActive
+        } ?: liveWindows.firstOrNull {
+            it.type == LiveWindowInfo.TYPE_APPLICATION
+        } ?: liveWindows.firstOrNull { it.isFocused }
+            ?: liveWindows.firstOrNull()
+        val diagFgPkg = diagWin?.packageId?.takeIf { it.isNotBlank() }
+        val diagFgSource = when {
+            diagWin == null -> "none"
+            diagWin.type == LiveWindowInfo.TYPE_APPLICATION && diagWin.isFocused -> "focused_app_window"
+            diagWin.type == LiveWindowInfo.TYPE_APPLICATION && diagWin.isActive -> "active_app_window"
+            diagWin.type == LiveWindowInfo.TYPE_APPLICATION -> "app_window"
+            diagWin.isFocused -> "focused_non_app_window"
+            else -> "first_window"
+        }
+
         val gate = SystemWindowSafetyGate.evaluate(
             liveWindows = liveWindows,
             selfPackageName = selfPackageName,
@@ -832,13 +904,24 @@ class OverdrawnDecisionEngine(
             browserSurfaceTextForPkg = browserSurfaceTextForPkg,
         )
         if (!gate.allowEvaluation) {
+            val r = gate.blockReason
+            val mappedCode = DecisionTraceRecorder.mapBlockReasonToCode(r, GateReasonCode.SYSTEM_WINDOW_ON_TOP)
             return OverlayEvaluationResult(
                 dismissAll = true,
                 waitRecheckDelayMs = null,
                 blockedTargets = emptyList(),
                 activeCategoriesForAccounting = emptySet(),
                 activePackagesForAccounting = emptySet(),
-                gateReason = gate.blockReason,
+                gateReason = r,
+                reasonCode = mappedCode,
+                foregroundPackage = diagFgPkg,
+                foregroundSource = diagFgSource,
+                allowedMatch = r?.startsWith("protected_app_on_top:allowed") == true,
+                neverBlockMatch = r?.startsWith("protected_app_on_top:never_block") == true,
+                financialMatch = r == "financial_cooldown_10s" ||
+                    r?.startsWith("protected_app_on_top:financial") == true ||
+                    r?.startsWith("browser_auth_or_payment_surface") == true,
+                matchDetail = r,
             )
         }
 
@@ -852,6 +935,8 @@ class OverdrawnDecisionEngine(
             )
         }
         if (nonCoreWindows.isEmpty()) {
+            val isFin = diagFgPkg != null &&
+                FinancialAppsCatalog.isFinancialPackage(diagFgPkg, safetySignals.financialPackages)
             return OverlayEvaluationResult(
                 dismissAll = true,
                 waitRecheckDelayMs = null,
@@ -859,20 +944,34 @@ class OverdrawnDecisionEngine(
                 activeCategoriesForAccounting = emptySet(),
                 activePackagesForAccounting = emptySet(),
                 gateReason = "only_core_system_windows",
+                reasonCode = if (isFin) GateReasonCode.FINANCIAL_APP else GateReasonCode.NEVER_BLOCK,
+                foregroundPackage = diagFgPkg,
+                foregroundSource = diagFgSource,
+                neverBlockMatch = !isFin && diagFgPkg != null,
+                financialMatch = isFin,
+                matchDetail = "only_core_system_windows:${diagFgPkg ?: "none"}",
             )
         }
 
         val accountingPackages = nonCoreWindows.map { it.packageId }.toSet()
         val accountingCategories = mutableSetOf<String>()
+        val targetDiagPkg = nonCoreWindows.firstOrNull { it.isFocused }?.packageId
+            ?: nonCoreWindows.firstOrNull()?.packageId
+            ?: diagFgPkg
 
         if (!snapshot.protectionEnabled || nowMs < snapshot.pauseUntilMs) {
+            val disabled = !snapshot.protectionEnabled
             return OverlayEvaluationResult(
                 dismissAll = true,
                 waitRecheckDelayMs = null,
                 blockedTargets = emptyList(),
                 activeCategoriesForAccounting = accountingCategories,
                 activePackagesForAccounting = accountingPackages,
-                gateReason = if (!snapshot.protectionEnabled) "protection_disabled" else "paused_5m",
+                gateReason = if (disabled) "protection_disabled" else "paused_5m",
+                reasonCode = if (disabled) GateReasonCode.PROTECTION_FLAG_OFF else GateReasonCode.PAUSED,
+                foregroundPackage = targetDiagPkg,
+                foregroundSource = diagFgSource,
+                matchDetail = if (disabled) "protectionEnabled=false" else "pauseUntilMs=${snapshot.pauseUntilMs}",
             )
         }
 
@@ -907,23 +1006,35 @@ class OverdrawnDecisionEngine(
                 activeCategoriesForAccounting = accountingCategories,
                 activePackagesForAccounting = accountingPackages,
                 gateReason = "all_visible_apps_allowed",
+                reasonCode = GateReasonCode.ALLOWED_APP,
+                foregroundPackage = targetDiagPkg,
+                foregroundSource = diagFgSource,
+                allowedMatch = true,
+                matchDetail = "allowed_rule_or_exempt:$targetDiagPkg",
             )
         }
 
         val isMultiWindow = blockableWindows.size >= 2
         val blocked = ArrayList<BlockedWindowDecision>()
         var minWaitRemaining: Long? = null
+        var lastResolvedCategory: String? = null
+        var lastCategorySource = "none"
+        var sawPendingContent = false
+        var sawUnknownPackage = false
+        var lastNotOverdrawnDetail: String? = null
 
         for (win in blockableWindows) {
             val pkg = win.packageId
             val isContentCapable = snapshot.contentDetectionEnabled && contentCapablePackages.contains(pkg)
             val resolvedCategory: String?
+            val resolvedSource: String
 
             if (isContentCapable) {
                 val activeContent = contentCategoryResolver(pkg)
                 if (!activeContent.isNullOrEmpty()) {
                     contentPendingSinceMs.remove(pkg)
                     resolvedCategory = activeContent
+                    resolvedSource = "content_session"
                 } else if (contentGraceWindowPackages.contains(pkg)) {
                     val startedAt = contentPendingSinceMs.getOrPut(pkg) { nowMs }
                     val elapsed = nowMs - startedAt
@@ -931,24 +1042,53 @@ class OverdrawnDecisionEngine(
                         val remain = CONTENT_GRACE_WINDOW_MS - elapsed
                         minWaitRemaining = min(minWaitRemaining ?: Long.MAX_VALUE, remain)
                         resolvedCategory = null
+                        resolvedSource = "content_pending"
+                        sawPendingContent = true
                     } else {
-                        resolvedCategory = snapshot.packageCategories[pkg]
-                            ?: lookupCurated(pkg)
-                            ?: explicitKnownCategory(pkg)
+                        val fromSnap = snapshot.packageCategories[pkg]
+                        val fromCur = if (fromSnap == null) lookupCurated(pkg) else null
+                        val fromExp = if (fromSnap == null && fromCur == null) explicitKnownCategory(pkg) else null
+                        resolvedCategory = fromSnap ?: fromCur ?: fromExp
+                        resolvedSource = when {
+                            fromSnap != null -> "snapshot"
+                            fromCur != null -> "curated"
+                            fromExp != null -> "explicit_rule"
+                            else -> "unknown"
+                        }
                     }
                 } else {
-                    resolvedCategory = snapshot.packageCategories[pkg]
-                        ?: lookupCurated(pkg)
-                        ?: explicitKnownCategory(pkg)
+                    val fromSnap = snapshot.packageCategories[pkg]
+                    val fromCur = if (fromSnap == null) lookupCurated(pkg) else null
+                    val fromExp = if (fromSnap == null && fromCur == null) explicitKnownCategory(pkg) else null
+                    resolvedCategory = fromSnap ?: fromCur ?: fromExp
+                    resolvedSource = when {
+                        fromSnap != null -> "snapshot"
+                        fromCur != null -> "curated"
+                        fromExp != null -> "explicit_rule"
+                        else -> "unknown"
+                    }
                 }
             } else {
                 contentPendingSinceMs.remove(pkg)
-                resolvedCategory = snapshot.packageCategories[pkg]
-                    ?: lookupCurated(pkg)
-                    ?: explicitKnownCategory(pkg)
+                val fromSnap = snapshot.packageCategories[pkg]
+                val fromCur = if (fromSnap == null) lookupCurated(pkg) else null
+                val fromExp = if (fromSnap == null && fromCur == null) explicitKnownCategory(pkg) else null
+                resolvedCategory = fromSnap ?: fromCur ?: fromExp
+                resolvedSource = when {
+                    fromSnap != null -> "snapshot"
+                    fromCur != null -> "curated"
+                    fromExp != null -> "explicit_rule"
+                    else -> "unknown"
+                }
             }
 
-            if (resolvedCategory == null) continue
+            if (resolvedCategory == null) {
+                lastCategorySource = resolvedSource
+                if (!sawPendingContent) sawUnknownPackage = true
+                continue
+            }
+            lastResolvedCategory = resolvedCategory
+            lastCategorySource = resolvedSource
             if (!isExcludedFromBudgetNow(pkg, snapshot, nowMs)) {
                 accountingCategories.add(resolvedCategory)
             }
@@ -987,7 +1127,22 @@ class OverdrawnDecisionEngine(
                         isSplitOrPartial = isSplitOrPartial,
                     )
                 )
+            } else {
+                lastNotOverdrawnDetail = "$resolvedCategory:${spent}m/${budget ?: "unset"}m"
             }
+        }
+
+        val finalReasonCode = when {
+            blocked.isNotEmpty() -> GateReasonCode.SHOWN
+            sawPendingContent -> GateReasonCode.CONTENT_PENDING
+            lastResolvedCategory == null && sawUnknownPackage -> GateReasonCode.UNKNOWN_PACKAGE
+            else -> GateReasonCode.CATEGORY_NOT_OVERDRAWN
+        }
+        val finalGateReason = when {
+            blocked.isNotEmpty() -> null
+            sawPendingContent -> "content_category_pending"
+            lastResolvedCategory == null && sawUnknownPackage -> "unknown_package_category"
+            else -> "within_budget_or_uncategorized"
         }
 
         return OverlayEvaluationResult(
@@ -996,7 +1151,18 @@ class OverdrawnDecisionEngine(
             blockedTargets = blocked,
             activeCategoriesForAccounting = accountingCategories,
             activePackagesForAccounting = accountingPackages,
-            gateReason = if (blocked.isEmpty()) "within_budget_or_uncategorized" else null,
+            gateReason = finalGateReason,
+            reasonCode = finalReasonCode,
+            foregroundPackage = blocked.firstOrNull()?.packageId ?: blockableWindows.firstOrNull()?.packageId ?: targetDiagPkg,
+            foregroundSource = diagFgSource,
+            resolvedCategory = blocked.firstOrNull()?.categoryId ?: lastResolvedCategory,
+            categorySource = lastCategorySource,
+            matchDetail = if (blocked.isNotEmpty()) {
+                val b = blocked.first()
+                "${b.categoryId}:${b.spentMinutes}m/${b.budgetMinutes}m"
+            } else {
+                lastNotOverdrawnDetail ?: finalGateReason
+            },
         )
     }
 

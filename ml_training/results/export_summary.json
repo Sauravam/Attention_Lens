@@ -1,5 +1,5 @@
 {
-  "tflite_path": "/home/saurav/Documents/Attention_Lens/assets/models/categorizer.tflite",
+  "tflite_path": "assets/models/categorizer.tflite",
   "tflite_size_bytes": 297400,
   "tflite_size_kb": 290.43,
   "input_shape": [

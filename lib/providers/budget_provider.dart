@@ -199,6 +199,13 @@ class CategoriesNotifier extends StateNotifier<List<Category>> {
       BudgetRulesService.sanitizeAllocations(map),
       spentMap: spentMap,
     );
+    try {
+      await EnforcementSnapshotService.buildAndSyncSnapshot(
+        prefs: _prefs,
+        db: LocalDbService(),
+        bridge: AccessibilityBridgeService(),
+      );
+    } catch (_) {}
   }
 
   void resetToDefaults() {

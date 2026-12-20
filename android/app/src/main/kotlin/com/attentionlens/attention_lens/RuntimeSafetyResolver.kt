@@ -237,6 +237,15 @@ object RuntimeSafetyResolver {
                 } catch (_: Exception) {}
             }
 
+            // Verified financial/banking packages installed on-device (beyond manifest UPI intents).
+            for (pkg in FinancialAppsCatalog.defaultPackages) {
+                try {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(pkg, 0)
+                    financial.add(pkg)
+                } catch (_: Exception) {}
+            }
+
             cachedLauncherPackage = launcher
             cachedRolePackages = roles
             cachedA11yPackages = a11y

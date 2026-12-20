@@ -104,11 +104,15 @@ class NativeEnforcementHealth {
   final bool accessibilityActive;
   final bool accessibilityEnabled;
   final bool overlayGranted;
+  final bool usageGranted;
   final String protectionMode;
   final bool isPaymentModeActive;
   final bool anyOverlayShowing;
   final String overlayOwner;
   final String lastSafetyGateReason;
+  final bool snapshotResyncNeeded;
+  final String? missedEnforcementReason;
+  final int missedEnforcementTs;
 
   const NativeEnforcementHealth({
     this.lastHeartbeatMs = 0,
@@ -116,11 +120,15 @@ class NativeEnforcementHealth {
     this.accessibilityActive = false,
     this.accessibilityEnabled = false,
     this.overlayGranted = false,
+    this.usageGranted = false,
     this.protectionMode = 'full',
     this.isPaymentModeActive = false,
     this.anyOverlayShowing = false,
     this.overlayOwner = 'none',
     this.lastSafetyGateReason = '',
+    this.snapshotResyncNeeded = false,
+    this.missedEnforcementReason,
+    this.missedEnforcementTs = 0,
   });
 }
 
@@ -364,14 +372,65 @@ class AccessibilityBridgeService {
         accessibilityActive: map['accessibilityActive'] as bool? ?? false,
         accessibilityEnabled: map['accessibilityEnabled'] as bool? ?? false,
         overlayGranted: map['overlayGranted'] as bool? ?? false,
+        usageGranted: map['usageGranted'] as bool? ?? false,
         protectionMode: (map['protectionMode'] as String?) ?? 'full',
         isPaymentModeActive: map['isPaymentModeActive'] as bool? ?? false,
         anyOverlayShowing: map['anyOverlayShowing'] as bool? ?? false,
         overlayOwner: (map['overlayOwner'] as String?) ?? 'none',
         lastSafetyGateReason: (map['lastSafetyGateReason'] as String?) ?? '',
+        snapshotResyncNeeded: map['snapshotResyncNeeded'] as bool? ?? false,
+        missedEnforcementReason: map['missedEnforcementReason'] as String?,
+        missedEnforcementTs: (map['missedEnforcementTs'] as num?)?.toInt() ?? 0,
       );
     } catch (_) {
       return const NativeEnforcementHealth();
+    }
+  }
+
+  Future<void> markOAuthGrace() async {
+    try {
+      await _channel.invokeMethod('markOAuthGrace');
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>> getOverlayDoctorReport() async {
+    try {
+      final raw = await _channel.invokeMapMethod<dynamic, dynamic>(
+        'getOverlayDoctorReport',
+      );
+      if (raw == null) return const {};
+      return raw.map((k, v) => MapEntry(k.toString(), v));
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<Map<String, dynamic>> testOverlayNow() async {
+    try {
+      final raw = await _channel.invokeMapMethod<dynamic, dynamic>(
+        'testOverlayNow',
+      );
+      if (raw == null) return const {'shown': false, 'error': 'null_response'};
+      return raw.map((k, v) => MapEntry(k.toString(), v));
+    } catch (e) {
+      return {'shown': false, 'error': e.toString()};
+    }
+  }
+
+  Future<bool> simulateOverdrawnDebug() async {
+    try {
+      return await _channel.invokeMethod<bool>('simulateOverdrawnDebug') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String?> exportDiagnosticJson() async {
+    try {
+      return await _channel.invokeMethod<String>('exportDiagnosticJson');
+    } catch (_) {
+      return null;
     }
   }
 
@@ -529,6 +588,15 @@ class AccessibilityBridgeService {
       }).toList();
     } catch (_) {
       return const [];
+    }
+  }
+
+  Future<bool> refreshOverlaySettings() async {
+    try {
+      return await _channel.invokeMethod<bool>('refreshOverlaySettings') ??
+          false;
+    } catch (_) {
+      return false;
     }
   }
 

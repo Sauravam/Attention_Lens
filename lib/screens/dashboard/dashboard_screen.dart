@@ -15,6 +15,7 @@ import '../../providers/accessibility_provider.dart';
 import '../../providers/allowed_apps_provider.dart';
 import '../../providers/budget_provider.dart';
 import '../../providers/coaching_provider.dart';
+import '../../providers/notification_prefs_provider.dart';
 import '../../providers/nudge_provider.dart';
 import '../../providers/permission_provider.dart';
 import '../../providers/protection_mode_provider.dart';
@@ -80,6 +81,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ref.read(usagePermissionNotifierProvider.notifier).recheck(),
         ref.read(protectionModeProvider.notifier).refreshFromNative(),
       ]);
+      ref.invalidate(nativeEnforcementHealthProvider);
       final granted = ref.read(usagePermissionGrantedProvider) ?? false;
       if (!granted) {
         if (mounted) await UsagePermissionDialog.show(context);
@@ -117,7 +119,28 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final paceMap = ref.watch(coachPaceMapProvider);
     final accEnabledAsync = ref.watch(accessibilityEnabledProvider);
     final modeState = ref.watch(protectionModeProvider);
-    final showAccBanner = modeState.mode == OperatingMode.full &&
+    final permState = ref.watch(permissionProtectionProvider);
+    final notifPrefs = ref.watch(notificationPrefsProvider);
+    final nativeHealth = ref.watch(nativeEnforcementHealthProvider).valueOrNull;
+    final usageGranted = ref.watch(usagePermissionGrantedProvider);
+
+    String? protectionInactiveReason;
+    if (!notifPrefs.protectionEnabled) {
+      protectionInactiveReason = 'Master Protection is turned off';
+    } else if (usageGranted == false) {
+      protectionInactiveReason = 'Usage Access permission is off';
+    } else if (nativeHealth?.missedEnforcementReason != null &&
+        nativeHealth!.missedEnforcementReason!.isNotEmpty) {
+      protectionInactiveReason = nativeHealth.missedEnforcementReason!;
+    } else if (modeState.mode == OperatingMode.basic &&
+        !permState.isLoading &&
+        !permState.overlayGranted &&
+        usageGranted != null) {
+      protectionInactiveReason = 'Draw Over Other Apps permission is off';
+    }
+    final showProtectionBanner = protectionInactiveReason != null;
+    final showAccBanner = !showProtectionBanner &&
+        modeState.mode == OperatingMode.full &&
         accEnabledAsync.hasValue &&
         accEnabledAsync.value == false;
 
@@ -223,8 +246,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               child: AppHeader(title: 'Dashboard'),
             ),
 
-            // ── Non-blocking Accessibility Guard banner (off OR protection active) ──
-            if (showAccBanner)
+            // ── Non-blocking Protection Not Active / Accessibility Guard banner ──
+            if (showProtectionBanner || showAccBanner)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
@@ -275,7 +298,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                 ),
                               ),
                               child: Icon(
-                                Icons.accessibility_new_outlined,
+                                showProtectionBanner
+                                    ? Icons.warning_amber_rounded
+                                    : Icons.accessibility_new_outlined,
                                 color: isLight
                                     ? const Color(0xFF78350F)
                                     : const Color(0xFFFDE68A),
@@ -286,7 +311,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Accessibility Guard is off',
+                                  showProtectionBanner
+                                      ? 'Protection is not active: $protectionInactiveReason'
+                                      : 'Accessibility Guard is off',
                                   style: AppTypography.spaceGrotesk(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w800,
@@ -297,7 +324,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  'Overlay-only mode active. Tap to enable app blocking & YouTube/browser detection.',
+                                  showProtectionBanner
+                                      ? 'Tap Fix to review permissions, battery settings, or Overlay Doctor.'
+                                      : 'Overlay-only mode active. Tap to enable app blocking & YouTube/browser detection.',
                                   style: AppTypography.spaceGrotesk(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w500,
@@ -313,7 +342,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                               constraints: const BoxConstraints(minHeight: 48),
                               alignment: Alignment.center,
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
+                                horizontal: 14,
                                 vertical: 8,
                               ),
                               decoration: NeubrutalistDecorations.pillBadge(
@@ -321,7 +350,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                 borderColor: AppColors.lightBorder,
                               ),
                               child: Text(
-                                'Re-enable',
+                                showProtectionBanner ? 'Fix' : 'Re-enable',
                                 style: AppTypography.spaceGrotesk(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w800,
@@ -1437,8 +1466,8 @@ class _DashboardPaymentModeCard extends StatelessWidget {
     final remMins = rem.inMinutes;
     final subtitle = isPayment
         ? (modeState.isTimedPaymentMode
-            ? 'Accessibility & alerts paused · ~${remMins > 0 ? remMins : 1}m left (${modeState.paymentUsedToday}/${modeState.maxPaymentPerDay} used today)'
-            : 'Minimal mode · Zero overlays (${modeState.paymentUsedToday}/${modeState.maxPaymentPerDay} used today)')
+            ? 'Overlay is off in Payment-safe mode · ~${remMins > 0 ? remMins : 1}m left (${modeState.paymentUsedToday}/${modeState.maxPaymentPerDay} used today)'
+            : 'Overlay is off in Payment-safe mode · Banking & UPI uninterrupted')
         : (isBasic
             ? 'Basic Mode active · UsageStats protection (No Accessibility)'
             : 'Quick 15m pause for UPI & banking (${modeState.paymentRemainingToday}/${modeState.maxPaymentPerDay} left today)');
@@ -1503,15 +1532,18 @@ class _DashboardPaymentModeCard extends StatelessWidget {
               FilledButton(
                 onPressed: onTogglePayment,
                 style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: AppColors.lightOnPrimary,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  minimumSize: const Size(0, 34),
+                  minimumSize: const Size(0, 36),
                 ),
                 child: Text(
                   isPayment ? 'Resume' : 'Pause 15m',
                   style: AppTypography.spaceGrotesk(
                     fontSize: 12,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.lightOnPrimary,
                   ),
                 ),
               ),

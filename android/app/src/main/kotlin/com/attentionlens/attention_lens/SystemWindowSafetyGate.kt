@@ -363,18 +363,51 @@ object SystemWindowSafetyGate {
         scrArea: Long,
     ): Boolean {
         if (w.isFocused || w.isActive || w.isAccessibilityFocused) return true
-        if (NeverBlockCatalog.isSensitiveSystemWindowTitle(w.title)) return true
+
+        val visLeft = max(w.left, 0)
+        val visTop = max(w.top, 0)
+        val visRight = min(w.right, scrW)
+        val visBottom = min(w.bottom, scrH)
+        val visW = (visRight - visLeft).coerceAtLeast(0)
+        val visH = (visBottom - visTop).coerceAtLeast(0)
+        val visArea = visW.toLong() * visH.toLong()
 
         val lowerPkg = w.packageId.lowercase(Locale.US)
-        // Explicit sidebar / floating panel packages are ALWAYS blocking even when non-focused!
-        if (lowerPkg.contains("upslide") ||
-            lowerPkg.contains("cocktailbar") ||
-            lowerPkg.contains("smartsidebar") ||
-            lowerPkg.contains("floatassistant") ||
-            lowerPkg.contains("floatingball") ||
-            lowerPkg.contains("gamecube") ||
-            lowerPkg.contains("gametools") ||
-            lowerPkg.contains("accessibilitymenu") ||
+        val isTopStatusBarBand = visTop <= 4 &&
+            visH <= (scrH * 0.08).toInt().coerceAtLeast(120) &&
+            visW >= (scrW * 0.5).toInt()
+        val isBottomNavBand = visBottom >= scrH - 4 &&
+            visH <= (scrH * 0.09).toInt().coerceAtLeast(140) &&
+            visW >= (scrW * 0.5).toInt()
+        val isEdgeStrip = visW > 0 && visH > 0 && min(visW, visH) <= 56 &&
+            (visLeft <= 4 || visRight >= scrW - 4 || visTop <= 4 || visBottom >= scrH - 4)
+
+        val lowerTitle = w.title.lowercase(Locale.US)
+        if (lowerTitle.contains("sideslidedisplaypanel") ||
+            lowerTitle.contains("smart sidebar") ||
+            lowerTitle.contains("accessibility menu") ||
+            lowerTitle.contains("accessibilitymenu") ||
+            lowerTitle.contains("volumedialog") ||
+            lowerTitle.contains("notificationshade") ||
+            lowerTitle.contains("notification shade") ||
+            lowerTitle.contains("quicksettings") ||
+            lowerTitle.contains("quick settings") ||
+            lowerTitle.contains("globalactions") ||
+            lowerTitle.contains("power menu")
+        ) {
+            return true
+        }
+        if (NeverBlockCatalog.isSensitiveSystemWindowTitle(w.title) &&
+            !isTopStatusBarBand &&
+            !isBottomNavBand &&
+            !isEdgeStrip
+        ) {
+            return true
+        }
+
+        // Security, permission, credential, installer, and accessibility overlay panels
+        // always block when present on screen.
+        if (lowerPkg.contains("accessibilitymenu") ||
             lowerPkg.contains("accessibilityenhance") ||
             lowerPkg.contains("credential") ||
             lowerPkg.contains("permissioncontroller") ||
@@ -383,30 +416,88 @@ object SystemWindowSafetyGate {
             return true
         }
 
-        // Ignore completely zero-sized invisible/placeholder windows only when non-focused & generic.
-        if (w.width <= 0 || w.height <= 0) return false
+        // Ignore completely invisible / zero-sized / wholly offscreen placeholder windows.
+        if (visW <= 0 || visH <= 0) return false
 
-        // Thin passive edge bars anchored at top (StatusBar) or bottom (NavigationBar / gesture pill)
-        // or narrow horizontal edge strips (<= 48px) do not block enforcement on their own.
-        val isTopStatusBarBand = w.top <= 4 && w.height <= (scrH * 0.08).toInt().coerceAtLeast(120) &&
-            w.width >= (scrW * 0.5).toInt()
-        val isBottomNavBand = w.bottom >= scrH - 4 &&
-            w.height <= (scrH * 0.09).toInt().coerceAtLeast(140) &&
-            w.width >= (scrW * 0.5).toInt()
-        val isNarrowEdgeHandle = min(w.width, w.height) <= 48
-
-        if (isTopStatusBarBand || isBottomNavBand || isNarrowEdgeHandle) {
+        // Ignore passive unfocused top status bars, bottom nav/gesture strips (e.g.
+        // com.vivo.upslide SideSlideGestureBar-Bottom), and narrow collapsed edge dock
+        // tabs protruding <= 56px from a screen edge (e.g. com.vivo.card [672,160,816,344]).
+        if (isTopStatusBarBand || isBottomNavBand || isEdgeStrip) {
             return false
         }
 
-        // Any larger floating dialog, volume slider, accessibility menu/FAB, or modal panel blocks overlay!
-        return w.area > 0L && (w.area * 100L >= scrArea * 2L || w.width >= 100 && w.height >= 100)
+        // Expanded/floating OEM sidebars, game toolboxes, and floating assistants block
+        // whenever visible beyond a narrow collapsed edge tab.
+        if (lowerPkg.contains("upslide") ||
+            lowerPkg.contains("cocktailbar") ||
+            lowerPkg.contains("smartsidebar") ||
+            lowerPkg.contains("floatassistant") ||
+            lowerPkg.contains("floatingball") ||
+            lowerPkg.contains("gamecube") ||
+            lowerPkg.contains("gametools") ||
+            lowerPkg.contains("minscreen") ||
+            lowerPkg.contains("vivo.card")
+        ) {
+            return visArea * 100L >= scrArea * 2L || (visW >= 96 && visH >= 96)
+        }
+
+        // Any other floating system dialog, volume slider, accessibility FAB, or modal panel blocks.
+        return visArea > 0L && (visArea * 100L >= scrArea * 2L || (visW >= 100 && visH >= 100))
+    }
+
+    /**
+     * Pure overlay window exclusion resolver (`v1.7.2`).
+     *
+     * Fixes Screenshot P's exposed ~45px side/bottom strips by NEVER subtracting
+     * `systemGestures` left/right/bottom margins from the overlay window frame.
+     * - Top status bar (`statusTop`) stays free so notification shade pull-down works.
+     * - In gesture navigation (`isGestureNav = true`), left, right, and bottom exclusions
+     *   are 0 so the overlay covers the app window edge-to-edge (bottom pill covered visually).
+     * - In 2-button / 3-button navigation (`isGestureNav = false`), tappable navigation bar
+     *   bounds (`navBottom`, or side `tappableLeft`/`tappableRight` in landscape) remain free.
+     */
+    fun computeOverlayExclusionInsets(
+        statusTop: Int = 0,
+        statusLeft: Int = 0,
+        statusRight: Int = 0,
+        navBottom: Int = 0,
+        tappableLeft: Int = 0,
+        tappableRight: Int = 0,
+        tappableBottom: Int = 0,
+        isGestureNav: Boolean = true,
+    ): SafeInsets {
+        val top = max(0, statusTop)
+        if (isGestureNav) {
+            return SafeInsets(left = 0, top = top, right = 0, bottom = 0)
+        }
+        return SafeInsets(
+            left = max(max(0, statusLeft), max(0, tappableLeft)),
+            top = top,
+            right = max(max(0, statusRight), max(0, tappableRight)),
+            bottom = max(max(0, tappableBottom), max(0, navBottom)),
+        )
+    }
+
+    /**
+     * Computes symmetric horizontal cutout clearance inside [overlayBounds] so that
+     * centered cards stay clear of landscape camera holes/notches while the scrim
+     * still covers the app window edge-to-edge.
+     */
+    fun computeSymmetricHorizontalCutoutInset(
+        overlayBounds: WindowBounds,
+        cutoutLeftPx: Int,
+        cutoutRightPx: Int,
+        screenBounds: WindowBounds,
+    ): Int {
+        val overlapLeft = max(0, (screenBounds.left + max(0, cutoutLeftPx)) - overlayBounds.left)
+        val overlapRight = max(0, overlayBounds.right - (screenBounds.right - max(0, cutoutRightPx)))
+        return max(overlapLeft, overlapRight)
     }
 
     /**
      * Intersects [targetBounds] with the safe usable screen region (display minus
-     * system bars, display cutouts, system gesture zones, and active IME if covering)
-     * so overlays never obscure status/nav bars, edge gestures, or floating a11y buttons.
+     * system bars, navigation buttons, and active IME if covering)
+     * so overlays never obscure status/nav bars or floating a11y buttons.
      */
     fun clampBoundsToSafeArea(
         targetBounds: WindowBounds?,

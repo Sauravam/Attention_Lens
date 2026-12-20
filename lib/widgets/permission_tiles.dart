@@ -69,18 +69,18 @@ class RestrictedSettingsCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48, minWidth: double.infinity),
             child: ElevatedButton.icon(
               onPressed: onOpenAppInfo,
               icon: const Icon(Icons.open_in_new_rounded, size: 18),
               label: Text(
                 'Open App Info → ⋮ Allow Restricted',
-                maxLines: 1,
+                textAlign: TextAlign.center,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: AppTypography.spaceGrotesk(
-                  fontSize: 13,
+                  fontSize: 12.5,
                   fontWeight: FontWeight.w700,
                   color: Colors.white,
                 ),
@@ -89,6 +89,7 @@ class RestrictedSettingsCard extends StatelessWidget {
                 backgroundColor: isLight ? const Color(0xFF92400E) : const Color(0xFFD97706),
                 foregroundColor: Colors.white,
                 elevation: 0,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
                   side: BorderSide(color: border, width: 1.5),

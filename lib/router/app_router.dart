@@ -20,6 +20,7 @@ import '../screens/settings/allowed_apps_screen.dart';
 import '../screens/settings/notifications_screen.dart';
 import '../screens/settings/permissions_protection_screen.dart';
 import '../screens/settings/compatibility_troubleshooter_screen.dart';
+import '../screens/settings/overlay_doctor_screen.dart';
 import '../screens/nudges/nudge_screen.dart';
 import 'app_shell.dart';
 
@@ -42,6 +43,7 @@ abstract final class AppRoutes {
   static const notifications        = '/settings/notifications';
   static const permissionsProtection = '/settings/permissions-protection';
   static const compatibilityHelp    = '/settings/compatibility-help';
+  static const overlayDoctor        = '/settings/overlay-doctor';
   static const nudge                = '/nudge';
   static const nudgeHard            = '/nudge/hard';
 }
@@ -280,6 +282,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: AppRoutes.compatibilityHelp,
         builder: (context, state) => const CompatibilityTroubleshooterScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.overlayDoctor,
+        builder: (context, state) => const OverlayDoctorScreen(),
       ),
     ],
   );

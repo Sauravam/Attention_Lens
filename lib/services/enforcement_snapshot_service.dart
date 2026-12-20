@@ -187,10 +187,7 @@ class EnforcementSnapshotService {
     final ownsDb = db == null;
     Map<String, String> corrections = const {};
     Map<String, int> dbDailyUsage = const {};
-    final pkgMinutes = <String, int>{};
-    if (extraPackageMinutes != null) {
-      pkgMinutes.addAll(extraPackageMinutes);
-    }
+    final dbPkgMinutes = <String, int>{};
     List<AllowedAppRule> allowedRules = const [];
     final suggestions = <String, String>{};
 
@@ -204,7 +201,7 @@ class EnforcementSnapshotService {
           pkgMap[pkg] = cat;
         }
         if (pkg.isNotEmpty && mins > 0) {
-          pkgMinutes[pkg] = (pkgMinutes[pkg] ?? 0) + mins;
+          dbPkgMinutes[pkg] = (dbPkgMinutes[pkg] ?? 0) + mins;
         }
       }
       corrections = await database.getCorrections();
@@ -218,6 +215,17 @@ class EnforcementSnapshotService {
         dbDailyUsage = await database.getUsageForDate(today);
       }
     } catch (_) {}
+
+    // Combine DB per-package totals with live aggregated totals without double-counting
+    // the same day's rows (prefer explicit live package totals when provided).
+    final pkgMinutes = <String, int>{...dbPkgMinutes};
+    if (extraPackageMinutes != null) {
+      for (final entry in extraPackageMinutes.entries) {
+        if (entry.key.isNotEmpty && entry.value >= 0) {
+          pkgMinutes[entry.key] = entry.value;
+        }
+      }
+    }
 
     // Determine effective synced spent minutes for today.
     final spentMap = <String, int>{};

@@ -12,6 +12,8 @@ class NotificationPreferences {
   final bool foregroundMonitorEnabled;
   final bool contentDetectionPaused;
   final bool treatFocusMusicAsDeepWork;
+  final String overlayBackgroundStyle; // 'light_dim' | 'no_dim' | 'dark'
+  final bool pauseAudioOnOverlay;
   final int warningThresholdPercent;
   final bool quietHoursEnabled;
   final String? dndStartTime; // "HH:mm", e.g. "22:00"
@@ -29,6 +31,8 @@ class NotificationPreferences {
     this.foregroundMonitorEnabled = true,
     this.contentDetectionPaused = false,
     this.treatFocusMusicAsDeepWork = false,
+    this.overlayBackgroundStyle = 'light_dim',
+    this.pauseAudioOnOverlay = true,
     this.warningThresholdPercent = 80,
     this.quietHoursEnabled = false,
     this.dndStartTime = '22:00',
@@ -84,6 +88,10 @@ class NotificationPreferences {
             json['contentDetectionPaused'] as bool? ?? false,
         treatFocusMusicAsDeepWork:
             json['treatFocusMusicAsDeepWork'] as bool? ?? false,
+        overlayBackgroundStyle:
+            normalizeOverlayStyle(json['overlayBackgroundStyle'] as String?),
+        pauseAudioOnOverlay:
+            json['pauseAudioOnOverlay'] as bool? ?? true,
         warningThresholdPercent:
             (json['warningThresholdPercent'] as num?)?.toInt() ?? 80,
         quietHoursEnabled: json['quietHoursEnabled'] as bool? ?? false,
@@ -103,6 +111,8 @@ class NotificationPreferences {
         'foregroundMonitorEnabled': foregroundMonitorEnabled,
         'contentDetectionPaused': contentDetectionPaused,
         'treatFocusMusicAsDeepWork': treatFocusMusicAsDeepWork,
+        'overlayBackgroundStyle': overlayBackgroundStyle,
+        'pauseAudioOnOverlay': pauseAudioOnOverlay,
         'warningThresholdPercent': warningThresholdPercent,
         'quietHoursEnabled': quietHoursEnabled,
         'dndStartTime': dndStartTime,
@@ -121,6 +131,8 @@ class NotificationPreferences {
     bool? foregroundMonitorEnabled,
     bool? contentDetectionPaused,
     bool? treatFocusMusicAsDeepWork,
+    String? overlayBackgroundStyle,
+    bool? pauseAudioOnOverlay,
     int? warningThresholdPercent,
     bool? quietHoursEnabled,
     String? dndStartTime,
@@ -143,10 +155,25 @@ class NotificationPreferences {
             contentDetectionPaused ?? this.contentDetectionPaused,
         treatFocusMusicAsDeepWork:
             treatFocusMusicAsDeepWork ?? this.treatFocusMusicAsDeepWork,
+        overlayBackgroundStyle: overlayBackgroundStyle != null
+            ? normalizeOverlayStyle(overlayBackgroundStyle)
+            : this.overlayBackgroundStyle,
+        pauseAudioOnOverlay: pauseAudioOnOverlay ?? this.pauseAudioOnOverlay,
         warningThresholdPercent:
             warningThresholdPercent ?? this.warningThresholdPercent,
         quietHoursEnabled: quietHoursEnabled ?? this.quietHoursEnabled,
         dndStartTime: dndStartTime ?? this.dndStartTime,
         dndEndTime: dndEndTime ?? this.dndEndTime,
       );
+
+  static String normalizeOverlayStyle(String? raw) {
+    switch (raw?.trim()) {
+      case 'no_dim':
+        return 'no_dim';
+      case 'dark':
+        return 'dark';
+      default:
+        return 'light_dim';
+    }
+  }
 }

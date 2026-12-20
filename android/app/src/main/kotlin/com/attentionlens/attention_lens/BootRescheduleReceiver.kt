@@ -14,7 +14,13 @@ class BootRescheduleReceiver : BroadcastReceiver() {
             action == Intent.ACTION_DATE_CHANGED
         ) {
             NotificationChannelsHelper.ensureAllChannels(context)
+            NativeSnapshotStore.migrateUpgradeIfNeeded(context)
             NativeSnapshotStore.applyExpiredCooldownIfNeeded(context)
+            if (action == Intent.ACTION_DATE_CHANGED) {
+                NativeSnapshotStore.prefs(context).edit()
+                    .putBoolean("flutter.native_snapshot_resync_needed", true)
+                    .apply()
+            }
             AlarmHelper.rescheduleAllFromPrefs(context)
 
             val flutterPrefs = context.getSharedPreferences(

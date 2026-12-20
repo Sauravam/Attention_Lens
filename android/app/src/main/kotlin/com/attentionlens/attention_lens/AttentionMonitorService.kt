@@ -30,10 +30,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 class AttentionMonitorService : Service() {
     companion object {
         private const val NOTIFICATION_ID = 7001
-        private const val FALLBACK_POLL_MS = 2000L
-        private const val ACCESSIBILITY_ACTIVE_POLL_MS = 10000L
-        private const val PRE_EXHAUSTION_EVERY_TICKS = 15 // ~30s
-        private const val USAGE_RECONCILE_EVERY_TICKS = 5 // ~10s
+        private const val FALLBACK_POLL_MS = 1000L
+        private const val ACCESSIBILITY_ACTIVE_POLL_MS = 3000L
+        private const val PRE_EXHAUSTION_EVERY_TICKS = 30 // ~30s @ 1s tick
+        private const val USAGE_RECONCILE_EVERY_TICKS = 5 // ~5s @ 1s tick
+        private const val MISSED_ENFORCEMENT_THRESHOLD_MS = 3000L
 
         @Volatile
         var isRunning: Boolean = false
@@ -65,6 +66,15 @@ class AttentionMonitorService : Service() {
             val svc = activeServiceInstance ?: return
             svc.postUpdatedForegroundNotification()
         }
+
+        fun resetCategoryForDebug(context: Context, category: String, seconds: Long) {
+            if (!DebugStateDumpReceiver.isDebuggableBuild(context)) return
+            val svc = activeServiceInstance ?: return
+            if (!svc::engine.isInitialized) return
+            val today = NativeSnapshotStore.todayDateKey()
+            svc.engine.spendAccumulator.forceExactCategorySecondsForDebug(today, category, seconds)
+            svc.engine.spendAccumulator.forceExactPackageSecondsForDebug(today, "com.instagram.android", seconds)
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -80,6 +90,16 @@ class AttentionMonitorService : Service() {
     private var lastTickAtMs = 0L
     @Volatile
     private var lastFallbackNotifSessionKey: String? = null
+    @Volatile
+    private var lastConfirmedFgPkg: String? = null
+    @Volatile
+    private var lastConfirmedFgComponent: String? = null
+    @Volatile
+    private var lastConfirmedFgAtMs: Long = 0L
+    @Volatile
+    private var overdrawnNoOverlaySinceMs: Long = 0L
+    @Volatile
+    private var overdrawnNoOverlayPkg: String? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -89,6 +109,7 @@ class AttentionMonitorService : Service() {
                     screenInteractive = false
                     handler.removeCallbacks(pollRunnable)
                     fallbackOverlay.dismiss("left_app")
+                    OverlayAudioFocusCoordinator.release()
                 }
                 Intent.ACTION_PACKAGE_ADDED,
                 Intent.ACTION_PACKAGE_CHANGED,
@@ -142,7 +163,10 @@ class AttentionMonitorService : Service() {
         fallbackOverlay = BlockOverlayManager(this, useAccessibilityOverlay = false)
 
         val now = System.currentTimeMillis()
+        NativeSnapshotStore.migrateUpgradeIfNeeded(this, now)
         NativeSnapshotStore.restorePersistedLiveSeconds(this, engine.spendAccumulator, now)
+        val initialSnap = NativeSnapshotStore.loadEffectiveSnapshot(this, now)
+        NativeSnapshotStore.reconcileWithUsageStatsIfAllowed(this, initialSnap, engine.spendAccumulator, now)
         NativeSnapshotStore.touchHeartbeat(this, now)
 
         screenInteractive = NativeSnapshotStore.isScreenInteractive(this)
@@ -244,6 +268,7 @@ class AttentionMonitorService : Service() {
         handler.removeCallbacksAndMessages(null)
         monitorExecutor.shutdownNow()
         fallbackOverlay.destroy()
+        OverlayAudioFocusCoordinator.release()
         try {
             unregisterReceiver(screenReceiver)
         } catch (_: Exception) {}
@@ -266,26 +291,128 @@ class AttentionMonitorService : Service() {
         tickCount++
 
         val paymentStatus = PaymentModeManager.getStatus(this, now)
+        DebugStateDumpReceiver.ensureRegistered(this)
+        val meta = NativeSnapshotStore.loadEffectiveSnapshotWithMeta(this, now)
+        val snapshot = meta.snapshot
+        val accEnabledSetting = AttentionAccessibilityService.isServiceEnabled(this)
+        val accConnected = AttentionAccessibilityService.instance != null
+        val usagePerm = hasUsagePermission()
+        val overlayPerm = fallbackOverlay.hasOverlayPermission()
+        val featureFlagsMap = mapOf(
+            "protectionEnabled" to snapshot.protectionEnabled,
+            "contentDetectionEnabled" to snapshot.contentDetectionEnabled,
+            "liveTrackingEnabled" to snapshot.liveTrackingEnabled,
+            "accessibilityEnabled" to accEnabledSetting,
+            "accessibilityConnected" to accConnected,
+            "overlayGranted" to overlayPerm,
+            "usageGranted" to usagePerm,
+        )
+
         if (paymentStatus.isPaymentModeActive) {
-            handler.post { SingleOverlayCoordinator.dismissAll("payment_mode") }
+            handler.post {
+                fallbackOverlay.dismiss("payment_mode")
+                SingleOverlayCoordinator.dismissAll("payment_mode")
+            }
+            DecisionTraceRecorder.recordSimple(
+                context = this,
+                source = "monitor_fgs",
+                mode = paymentStatus.protectionMode,
+                featureFlags = featureFlagsMap,
+                snapshotDate = meta.rawSnapshotDate ?: today,
+                snapshotAgeMs = meta.snapshotAgeMs,
+                budgetSource = snapshot.effectiveBudgetSource,
+                foregroundPackage = null,
+                foregroundSource = "none",
+                resolvedCategory = null,
+                categorySource = "none",
+                spentVsLimit = DecisionTraceRecorder.buildSpentVsLimitSummary(snapshot, engine.spendAccumulator, today),
+                allowedMatch = false,
+                neverBlockMatch = false,
+                financialMatch = false,
+                pauseActive = now < snapshot.pauseUntilMs,
+                pauseUntilMs = snapshot.pauseUntilMs,
+                paymentModeActive = true,
+                paymentUntilMs = paymentStatus.untilMs,
+                windowSummary = emptyList(),
+                overlayMechanism = "NONE",
+                outcome = "NOT_SHOWN",
+                reasonCode = GateReasonCode.MODE_MINIMAL,
+                detail = "payment_mode_active",
+                nowMs = now,
+            )
             return ACCESSIBILITY_ACTIVE_POLL_MS
         }
 
-        val accessibilityActive = AttentionAccessibilityService.isServiceEnabled(this) &&
-            AttentionAccessibilityService.instance != null
+        val accessibilityActive = accEnabledSetting && accConnected
 
         if (accessibilityActive) {
-            // Primary path owns overlay rendering; back off to 10s heartbeat & pre-exhaustion check
+            // Primary path owns overlay rendering; run 3s MISSED_ENFORCEMENT watchdog + 30s UsageStats sync.
             handler.post { fallbackOverlay.dismiss("left_app") }
-            if (tickCount % 3 == 0) {
+            if (tickCount % 10 == 1) {
+                NativeSnapshotStore.reconcileWithUsageStatsIfAllowed(
+                    this,
+                    snapshot,
+                    engine.spendAccumulator,
+                    now,
+                )
+                NativeSnapshotStore.persistLiveSeconds(this, engine.spendAccumulator, now)
+            }
+            if (tickCount % 10 == 0) {
                 updatePreExhaustionProjection(today, now)
             }
+            checkMissedEnforcementWatchdog(
+                now = now,
+                today = today,
+                locked = locked,
+                snapshot = snapshot,
+                featureFlagsMap = featureFlagsMap,
+                meta = meta,
+                mode = paymentStatus.protectionMode,
+            )
             return ACCESSIBILITY_ACTIVE_POLL_MS
+        }
+
+        // If user selected Full Protection and Accessibility is enabled in Settings,
+        // but service got unbound/killed by OEM battery restrictions, flag & fall back cleanly.
+        if (accEnabledSetting && !accConnected && paymentStatus.protectionMode == ProtectionMode.FULL) {
+            NativeSnapshotStore.recordMissedEnforcement(
+                context = this,
+                reason = "Accessibility Guard stopped responding (OEM battery/autostart may have restricted it)",
+                packageId = null,
+                nowMs = now,
+            )
         }
 
         // Accessibility is disabled -> FGS runs Fallback 1 (SYSTEM_ALERT_WINDOW) or Fallback 2 (notif)
-        if (!hasUsagePermission()) {
+        if (!usagePerm) {
             handler.post { fallbackOverlay.dismiss("left_app") }
+            DecisionTraceRecorder.recordSimple(
+                context = this,
+                source = "monitor_fgs",
+                mode = paymentStatus.protectionMode,
+                featureFlags = featureFlagsMap,
+                snapshotDate = meta.rawSnapshotDate ?: today,
+                snapshotAgeMs = meta.snapshotAgeMs,
+                budgetSource = snapshot.effectiveBudgetSource,
+                foregroundPackage = null,
+                foregroundSource = "none",
+                resolvedCategory = null,
+                categorySource = "none",
+                spentVsLimit = DecisionTraceRecorder.buildSpentVsLimitSummary(snapshot, engine.spendAccumulator, today),
+                allowedMatch = false,
+                neverBlockMatch = false,
+                financialMatch = false,
+                pauseActive = now < snapshot.pauseUntilMs,
+                pauseUntilMs = snapshot.pauseUntilMs,
+                paymentModeActive = false,
+                paymentUntilMs = 0L,
+                windowSummary = emptyList(),
+                overlayMechanism = "NONE",
+                outcome = "NOT_SHOWN",
+                reasonCode = GateReasonCode.SERVICE_NOT_CONNECTED,
+                detail = "usage_stats_permission_missing",
+                nowMs = now,
+            )
             return FALLBACK_POLL_MS
         }
 
@@ -300,15 +427,47 @@ class AttentionMonitorService : Service() {
             FinancialAppsCatalog.isFinancialPackage(activePkg, signals.financialPackages)
         ) {
             RuntimeSafetyResolver.noteFinancialAppForeground(activePkg, now)
-            handler.post { SingleOverlayCoordinator.dismissAll("financial_app_fallback") }
+            handler.post {
+                fallbackOverlay.dismiss("financial_app_fallback")
+                SingleOverlayCoordinator.dismissAll("financial_app_fallback")
+            }
+            DecisionTraceRecorder.recordSimple(
+                context = this,
+                source = "monitor_fgs",
+                mode = paymentStatus.protectionMode,
+                featureFlags = featureFlagsMap,
+                snapshotDate = meta.rawSnapshotDate ?: today,
+                snapshotAgeMs = meta.snapshotAgeMs,
+                budgetSource = snapshot.effectiveBudgetSource,
+                foregroundPackage = activePkg,
+                foregroundSource = "usage_events",
+                resolvedCategory = snapshot.packageCategories[activePkg],
+                categorySource = "financial_catalog",
+                spentVsLimit = DecisionTraceRecorder.buildSpentVsLimitSummary(snapshot, engine.spendAccumulator, today),
+                allowedMatch = false,
+                neverBlockMatch = false,
+                financialMatch = true,
+                pauseActive = now < snapshot.pauseUntilMs,
+                pauseUntilMs = snapshot.pauseUntilMs,
+                paymentModeActive = false,
+                paymentUntilMs = 0L,
+                windowSummary = emptyList(),
+                overlayMechanism = "NONE",
+                outcome = "NOT_SHOWN",
+                reasonCode = GateReasonCode.FINANCIAL_APP,
+                detail = "financial_app:$activePkg",
+                nowMs = now,
+            )
             return FALLBACK_POLL_MS
         }
 
-        val snapshot = NativeSnapshotStore.loadEffectiveSnapshot(this, now)
-
         if (tickCount % USAGE_RECONCILE_EVERY_TICKS == 1) {
-            val usmSpend = computeTodayUsageStatsSpend(snapshot)
-            engine.spendAccumulator.reconcileSyncedMinutes(today, usmSpend)
+            NativeSnapshotStore.reconcileWithUsageStatsIfAllowed(
+                this,
+                snapshot,
+                engine.spendAccumulator,
+                now,
+            )
         }
 
         val visible = if (!activePkg.isNullOrEmpty()) {
@@ -329,6 +488,8 @@ class AttentionMonitorService : Service() {
             emptyList()
         }
 
+        val screenBounds = OverlayInsetsHelper.readScreenBounds(this)
+        val safeInsets = OverlayInsetsHelper.readOverlayExclusionInsets(this)
         val result = engine.evaluateLiveWindows(
             liveWindows = visible,
             snapshot = snapshot,
@@ -338,6 +499,8 @@ class AttentionMonitorService : Service() {
             isKeyguardLocked = locked,
             safetySignals = signals,
             contentCategoryResolver = { pkg -> ActiveWindowRegistry.activeContentCategoryFor(pkg) },
+            screenBounds = screenBounds,
+            safeInsets = safeInsets,
         )
 
         if (!locked && !BlockOverlayManager.isPausedNow(this)) {
@@ -356,25 +519,127 @@ class AttentionMonitorService : Service() {
             updatePreExhaustionProjection(today, now)
         }
 
+        val spentSummary = DecisionTraceRecorder.buildSpentVsLimitSummary(snapshot, engine.spendAccumulator, today)
+        val winSummary = DecisionTraceRecorder.summarizeWindows(visible)
+
         if (result.dismissAll || signals.isInFinancialCooldown(now)) {
             lastFallbackNotifSessionKey = null
             handler.post { fallbackOverlay.dismiss(result.gateReason ?: "left_app") }
+            val effectiveCode = when {
+                meta.snapshotMissing && result.blockedTargets.isEmpty() -> result.reasonCode
+                signals.isInFinancialCooldown(now) -> GateReasonCode.FINANCIAL_APP
+                else -> result.reasonCode
+            }
+            DecisionTraceRecorder.recordSimple(
+                context = this,
+                source = "monitor_fgs",
+                mode = paymentStatus.protectionMode,
+                featureFlags = featureFlagsMap,
+                snapshotDate = meta.rawSnapshotDate ?: today,
+                snapshotAgeMs = meta.snapshotAgeMs,
+                budgetSource = snapshot.effectiveBudgetSource,
+                foregroundPackage = result.foregroundPackage ?: activePkg,
+                foregroundSource = if (activePkg != null) "usage_events" else "none",
+                resolvedCategory = result.resolvedCategory,
+                categorySource = result.categorySource,
+                spentVsLimit = spentSummary,
+                allowedMatch = result.allowedMatch,
+                neverBlockMatch = result.neverBlockMatch,
+                financialMatch = result.financialMatch || signals.isInFinancialCooldown(now),
+                pauseActive = now < snapshot.pauseUntilMs,
+                pauseUntilMs = snapshot.pauseUntilMs,
+                paymentModeActive = false,
+                paymentUntilMs = 0L,
+                windowSummary = winSummary,
+                overlayMechanism = "NONE",
+                outcome = "NOT_SHOWN",
+                reasonCode = effectiveCode,
+                detail = result.matchDetail ?: result.gateReason ?: "dismissed",
+                nowMs = now,
+            )
             return FALLBACK_POLL_MS
         }
 
         handler.post {
             if (isDestroyed.get()) return@post
-            if (fallbackOverlay.hasOverlayPermission() &&
+            if (overlayPerm &&
                 paymentStatus.protectionMode != ProtectionMode.PAYMENT_SAFE
             ) {
                 fallbackOverlay.showTargets(
                     targets = result.blockedTargets,
                     onGoHome = { sendHomeIntent() },
                     onPaused = { monitorExecutor.execute { runMonitorTick() } },
+                    onRenderResult = { targetPkg, ok, mech, err ->
+                        if (ok) {
+                            overdrawnNoOverlaySinceMs = 0L
+                            overdrawnNoOverlayPkg = null
+                            NativeSnapshotStore.clearMissedEnforcement(this)
+                        } else {
+                            NativeSnapshotStore.recordMissedEnforcement(
+                                context = this,
+                                reason = "Fallback overlay failed ($mech: ${err ?: "addView"})",
+                                packageId = targetPkg,
+                            )
+                        }
+                        DecisionTraceRecorder.recordSimple(
+                            context = this,
+                            source = "monitor_fgs",
+                            mode = paymentStatus.protectionMode,
+                            featureFlags = featureFlagsMap,
+                            snapshotDate = meta.rawSnapshotDate ?: today,
+                            snapshotAgeMs = meta.snapshotAgeMs,
+                            budgetSource = snapshot.effectiveBudgetSource,
+                            foregroundPackage = targetPkg,
+                            foregroundSource = "usage_events",
+                            resolvedCategory = result.resolvedCategory,
+                            categorySource = result.categorySource,
+                            spentVsLimit = spentSummary,
+                            allowedMatch = result.allowedMatch,
+                            neverBlockMatch = result.neverBlockMatch,
+                            financialMatch = result.financialMatch,
+                            pauseActive = now < snapshot.pauseUntilMs,
+                            pauseUntilMs = snapshot.pauseUntilMs,
+                            paymentModeActive = false,
+                            paymentUntilMs = 0L,
+                            windowSummary = winSummary,
+                            overlayMechanism = mech,
+                            outcome = if (ok) "SHOWN" else "ADDVIEW_FAILED",
+                            reasonCode = if (ok) GateReasonCode.SHOWN else GateReasonCode.ADDVIEW_FAILED,
+                            detail = err ?: result.matchDetail ?: "shown",
+                            nowMs = System.currentTimeMillis(),
+                        )
+                    },
                 )
             } else {
                 // Fallback 2: neither Accessibility nor SYSTEM_ALERT_WINDOW overlay active
                 fallbackOverlay.dismiss("left_app")
+                DecisionTraceRecorder.recordSimple(
+                    context = this,
+                    source = "monitor_fgs",
+                    mode = paymentStatus.protectionMode,
+                    featureFlags = featureFlagsMap,
+                    snapshotDate = meta.rawSnapshotDate ?: today,
+                    snapshotAgeMs = meta.snapshotAgeMs,
+                    budgetSource = snapshot.effectiveBudgetSource,
+                    foregroundPackage = result.foregroundPackage ?: activePkg,
+                    foregroundSource = "usage_events",
+                    resolvedCategory = result.resolvedCategory,
+                    categorySource = result.categorySource,
+                    spentVsLimit = spentSummary,
+                    allowedMatch = result.allowedMatch,
+                    neverBlockMatch = result.neverBlockMatch,
+                    financialMatch = result.financialMatch,
+                    pauseActive = now < snapshot.pauseUntilMs,
+                    pauseUntilMs = snapshot.pauseUntilMs,
+                    paymentModeActive = false,
+                    paymentUntilMs = 0L,
+                    windowSummary = winSummary,
+                    overlayMechanism = "FULL_SCREEN_NOTIFICATION",
+                    outcome = "NOT_SHOWN",
+                    reasonCode = GateReasonCode.NO_OVERLAY_PERMISSION,
+                    detail = "fallback_notification_mode",
+                    nowMs = now,
+                )
                 val prefs = NativeSnapshotStore.prefs(this)
                 if (!prefs.getBoolean("flutter.notif_master_enabled", true) ||
                     !prefs.getBoolean("flutter.notif_budget_alerts", true)
@@ -539,70 +804,207 @@ class AttentionMonitorService : Service() {
     }
 
     /**
-     * Resolves the currently active foreground package strictly from fresh UsageEvents
-     * (never carrying stale historical packages across empty queries or missed background events).
+     * Resolves the currently active foreground package from UsageEvents with stateful retention
+     * so long >5m sessions on one screen never drop to null and same-package Activity transitions
+     * do not cancel each other when the prior activity pauses right after the next resumes.
      */
     private fun detectActivePackageViaUsageEvents(nowMs: Long): String? {
         val accPkg = ActiveWindowRegistry.latestActivePackage
         if (!accPkg.isNullOrEmpty() && AttentionAccessibilityService.instance != null) {
+            lastConfirmedFgPkg = accPkg
+            lastConfirmedFgAtMs = nowMs
             return accPkg
         }
 
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-            ?: return null
-        val start = nowMs - 300_000L
-        val events = usm.queryEvents(start, nowMs) ?: return null
+            ?: return lastConfirmedFgPkg
+        val start = nowMs - 600_000L
+        val events = usm.queryEvents(start, nowMs) ?: return lastConfirmedFgPkg
         val event = UsageEvents.Event()
         var latestResumedPkg: String? = null
+        var latestResumedComp: String? = null
         var latestResumedMs = 0L
-        var latestStopPkg: String? = null
-        var latestStopMs = 0L
+        var clearedBySystemState = false
 
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
+            val pkg = event.packageName
+            val comp = if (!pkg.isNullOrEmpty()) "$pkg|${event.className ?: ""}" else null
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED,
                 @Suppress("DEPRECATION") UsageEvents.Event.MOVE_TO_FOREGROUND -> {
-                    latestResumedPkg = event.packageName
-                    latestResumedMs = event.timeStamp
+                    if (!pkg.isNullOrEmpty()) {
+                        latestResumedPkg = pkg
+                        latestResumedComp = comp
+                        latestResumedMs = event.timeStamp
+                        clearedBySystemState = false
+                    }
                 }
                 UsageEvents.Event.ACTIVITY_PAUSED,
                 @Suppress("DEPRECATION") UsageEvents.Event.MOVE_TO_BACKGROUND -> {
-                    latestStopPkg = event.packageName
-                    latestStopMs = event.timeStamp
+                    // Clear only if the exact same component we tracked paused AFTER resuming,
+                    // OR another component wasn't resumed concurrently on the same package.
+                    if (comp != null && comp == latestResumedComp && event.timeStamp > latestResumedMs + 50L) {
+                        latestResumedPkg = null
+                        latestResumedComp = null
+                    }
                 }
                 UsageEvents.Event.SCREEN_NON_INTERACTIVE,
                 UsageEvents.Event.KEYGUARD_SHOWN,
                 UsageEvents.Event.DEVICE_SHUTDOWN -> {
                     latestResumedPkg = null
+                    latestResumedComp = null
                     latestResumedMs = 0L
+                    clearedBySystemState = true
                 }
             }
         }
-        if (latestResumedPkg.isNullOrEmpty()) return null
-        // UsageStats lag guard: if the latest event shows that app already moved to background,
-        // or the last resume is older than our active window, do not guess a stale foreground app.
-        if (latestStopPkg == latestResumedPkg && latestStopMs >= latestResumedMs) {
+        if (clearedBySystemState) {
+            lastConfirmedFgPkg = null
+            lastConfirmedFgComponent = null
             return null
         }
-        return latestResumedPkg
+        if (!latestResumedPkg.isNullOrEmpty()) {
+            lastConfirmedFgPkg = latestResumedPkg
+            lastConfirmedFgComponent = latestResumedComp
+            lastConfirmedFgAtMs = nowMs
+            return latestResumedPkg
+        }
+        // Keep previously confirmed foreground app while user stays inside one screen >10m,
+        // so long as screen hasn't turned off or been locked.
+        return if (!screenInteractive || NativeSnapshotStore.isKeyguardLocked(this)) {
+            lastConfirmedFgPkg = null
+            null
+        } else {
+            lastConfirmedFgPkg
+        }
     }
 
-    private fun computeTodayUsageStatsSpend(snapshot: EnforcementSnapshot): Map<String, Int> {
-        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-            ?: return emptyMap()
-        val cal = java.util.Calendar.getInstance().apply {
-            set(java.util.Calendar.HOUR_OF_DAY, 0)
-            set(java.util.Calendar.MINUTE, 0)
-            set(java.util.Calendar.SECOND, 0)
-            set(java.util.Calendar.MILLISECOND, 0)
+    private fun checkMissedEnforcementWatchdog(
+        now: Long,
+        today: String,
+        locked: Boolean,
+        snapshot: EnforcementSnapshot,
+        featureFlagsMap: Map<String, Boolean>,
+        meta: SnapshotLoadMeta,
+        mode: String,
+    ) {
+        if (!screenInteractive || locked || !snapshot.protectionEnabled || now < snapshot.pauseUntilMs) {
+            overdrawnNoOverlaySinceMs = 0L
+            overdrawnNoOverlayPkg = null
+            return
         }
-        val intervals = UsageOverlapHelper.extractAppIntervals(usm, cal.timeInMillis, System.currentTimeMillis())
-        return UsageOverlapHelper.aggregateCategoryMinutes(intervals) { pkg ->
-            ActiveWindowRegistry.activeContentCategoryFor(pkg)
-                ?: snapshot.packageCategories[pkg]
-                ?: OverdrawnDecisionEngine.fallbackCategoryForPackage(pkg)
+        if (SingleOverlayCoordinator.isAnyOverlayShowing()) {
+            overdrawnNoOverlaySinceMs = 0L
+            overdrawnNoOverlayPkg = null
+            NativeSnapshotStore.clearMissedEnforcement(this)
+            return
         }
+        val fgPkg = ActiveWindowRegistry.latestActivePackage ?: detectActivePackageViaUsageEvents(now)
+        if (fgPkg.isNullOrBlank()) {
+            overdrawnNoOverlaySinceMs = 0L
+            return
+        }
+        val signals = RuntimeSafetyResolver.collectSignals(
+            context = this,
+            visiblePackageIds = listOf(fgPkg),
+            nowMs = now,
+        )
+        val result = engine.evaluateLiveWindows(
+            liveWindows = listOf(
+                LiveWindowInfo(
+                    packageId = fgPkg,
+                    left = 0,
+                    top = 0,
+                    right = 0,
+                    bottom = 0,
+                    type = LiveWindowInfo.TYPE_APPLICATION,
+                    layer = 0,
+                    isActive = true,
+                    isFocused = true,
+                )
+            ),
+            snapshot = snapshot,
+            todayDate = today,
+            nowMs = now,
+            screenInteractive = screenInteractive,
+            isKeyguardLocked = false,
+            safetySignals = signals,
+            contentCategoryResolver = { pkg -> ActiveWindowRegistry.activeContentCategoryFor(pkg) },
+        )
+        val hasGenuineMiss = !result.dismissAll &&
+            result.blockedTargets.isNotEmpty() &&
+            notSuppressedByIntentionalSafetyGate()
+        if (!hasGenuineMiss) {
+            overdrawnNoOverlaySinceMs = 0L
+            overdrawnNoOverlayPkg = null
+            return
+        }
+        if (overdrawnNoOverlayPkg != fgPkg || overdrawnNoOverlaySinceMs == 0L) {
+            overdrawnNoOverlayPkg = fgPkg
+            overdrawnNoOverlaySinceMs = now
+            return
+        }
+        val missedMs = now - overdrawnNoOverlaySinceMs
+        if (missedMs >= MISSED_ENFORCEMENT_THRESHOLD_MS) {
+            DecisionTraceRecorder.recordSimple(
+                context = this,
+                source = "monitor_watchdog",
+                mode = mode,
+                featureFlags = featureFlagsMap,
+                snapshotDate = meta.rawSnapshotDate ?: today,
+                snapshotAgeMs = meta.snapshotAgeMs,
+                budgetSource = snapshot.effectiveBudgetSource,
+                foregroundPackage = fgPkg,
+                foregroundSource = "watchdog",
+                resolvedCategory = result.resolvedCategory,
+                categorySource = result.categorySource,
+                spentVsLimit = DecisionTraceRecorder.buildSpentVsLimitSummary(snapshot, engine.spendAccumulator, today),
+                allowedMatch = false,
+                neverBlockMatch = false,
+                financialMatch = false,
+                pauseActive = false,
+                pauseUntilMs = snapshot.pauseUntilMs,
+                paymentModeActive = false,
+                paymentUntilMs = 0L,
+                windowSummary = emptyList(),
+                overlayMechanism = "NONE",
+                outcome = "NOT_SHOWN",
+                reasonCode = "MISSED_ENFORCEMENT",
+                detail = "stalled_${missedMs}ms lastGate=${AttentionAccessibilityService.lastSafetyGateReason}",
+                nowMs = now,
+                forceRecord = true,
+            )
+            NativeSnapshotStore.recordMissedEnforcement(
+                context = this,
+                reason = "Enforced app $fgPkg unblocked for ${missedMs / 1000}s (last gate: ${AttentionAccessibilityService.lastSafetyGateReason ?: "unknown"})",
+                packageId = fgPkg,
+                nowMs = now,
+            )
+            AttentionAccessibilityService.requestReevaluate()
+        }
+    }
+
+    private fun notSuppressedByIntentionalSafetyGate(): Boolean {
+        val reason = AttentionAccessibilityService.lastSafetyGateReason ?: return true
+        return !reason.startsWith("financial") &&
+            reason != "sensitive_password_or_otp_field" &&
+            !reason.startsWith("protected_app_on_top") &&
+            !reason.startsWith("blocking_system_window") &&
+            !reason.startsWith("system_window_blocking") &&
+            !reason.startsWith("other_accessibility_overlay") &&
+            reason != "ime_focused" &&
+            reason != "split_divider_active" &&
+            reason != "self_foreground" &&
+            reason != "self_oauth_grace" &&
+            reason != "self_partial_split_screen" &&
+            reason != "only_core_system_windows" &&
+            reason != "all_visible_apps_allowed" &&
+            reason != "payment_mode_active" &&
+            reason != "paused_5m" &&
+            reason != "protection_disabled" &&
+            reason != "screen_off" &&
+            reason != "keyguard_locked"
     }
 
     private fun hasUsagePermission(): Boolean {

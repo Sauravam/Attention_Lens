@@ -3,6 +3,7 @@ import '../models/notification_preferences.dart';
 import 'budget_rules_service.dart';
 import 'enforcement_snapshot_service.dart';
 import 'permission_guidance.dart';
+import 'protection_mode_service.dart';
 
 enum ProtectionFeature {
   protectionEnabled,
@@ -121,6 +122,8 @@ class ProtectionHealthSummary {
     required PermissionProtectionState os,
     required NotificationPreferences prefs,
     ProtectionCooldownState? cooldown,
+    OperatingMode mode = OperatingMode.full,
+    String? missedEnforcementReason,
     int? nowMs,
   }) {
     final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
@@ -141,18 +144,42 @@ class ProtectionHealthSummary {
       );
     }
 
-    if (!os.accessibilityEnabled) {
-      reasons.add(
-        'Accessibility Guard is off — instant app lock & YouTube/browser content detection are paused.',
-      );
-    } else if (prefs.contentDetectionPaused) {
-      reasons.add('Content detection is paused in settings.');
-    }
-    if (!os.overlayGranted) {
-      reasons.add(
-        'Draw Over Other Apps is off — blocking uses accessibility or notifications instead.',
+    if (mode == OperatingMode.paymentSafe) {
+      return const ProtectionHealthSummary(
+        level: ProtectionStatusLevel.partial,
+        headline: 'Payment-safe Mode Active',
+        degradedReasons: [
+          'Overlay is off in Payment-safe mode so banking and UPI apps stay uninterrupted.',
+        ],
       );
     }
+
+    if (missedEnforcementReason != null && missedEnforcementReason.trim().isNotEmpty) {
+      reasons.add(missedEnforcementReason.trim());
+    }
+
+    if (mode == OperatingMode.full) {
+      if (!os.accessibilityEnabled) {
+        reasons.add(
+          'Accessibility Guard is off — instant app lock & YouTube/browser content detection are paused.',
+        );
+      } else if (prefs.contentDetectionPaused) {
+        reasons.add('Content detection is paused in settings.');
+      }
+      if (!os.overlayGranted) {
+        reasons.add(
+          'Draw Over Other Apps is off — fallback protection uses Accessibility overlay or notifications.',
+        );
+      }
+    } else {
+      // Basic Mode intentionally disables Accessibility Service for banking compatibility.
+      if (!os.overlayGranted) {
+        reasons.add(
+          'Draw Over Other Apps is off — Basic Mode needs overlay permission to cover overdrawn apps.',
+        );
+      }
+    }
+
     if (!os.notificationsGranted) {
       reasons.add('Notifications are off — reminders and alerts cannot appear.');
     }
@@ -173,16 +200,20 @@ class ProtectionHealthSummary {
     }
 
     if (reasons.isEmpty) {
-      return const ProtectionHealthSummary(
+      return ProtectionHealthSummary(
         level: ProtectionStatusLevel.full,
-        headline: 'Protection: Full',
-        degradedReasons: [],
+        headline: mode == OperatingMode.basic
+            ? 'Protection: Basic Mode Active'
+            : 'Protection: Full',
+        degradedReasons: const [],
       );
     }
 
     return ProtectionHealthSummary(
       level: ProtectionStatusLevel.partial,
-      headline: 'Protection: Partial',
+      headline: mode == OperatingMode.basic
+          ? 'Protection: Basic Mode (Needs Setup)'
+          : 'Protection: Partial',
       degradedReasons: reasons,
     );
   }

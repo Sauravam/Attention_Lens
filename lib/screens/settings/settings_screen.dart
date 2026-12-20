@@ -197,6 +197,39 @@ class SettingsScreen extends ConsumerWidget {
                         showDivider: true,
                       ),
                       _SettingsTile(
+                        icon: Icons.layers_outlined,
+                        label: 'Overlay background & sound',
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              notifPrefs.overlayBackgroundStyle == 'no_dim'
+                                  ? 'No dim'
+                                  : (notifPrefs.overlayBackgroundStyle == 'dark'
+                                      ? 'Dark'
+                                      : 'Light dim'),
+                              style: AppTypography.spaceGrotesk(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: isLight
+                                    ? AppColors.lightSubtext
+                                    : AppColors.darkSubtext,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(
+                              Icons.chevron_right,
+                              color: isLight
+                                  ? AppColors.lightSubtext
+                                  : AppColors.darkSubtext,
+                            ),
+                          ],
+                        ),
+                        onTap: () => context.push('/settings/permissions-protection'),
+                        isLight: isLight,
+                        showDivider: true,
+                      ),
+                      _SettingsTile(
                         icon: Icons.account_balance_outlined,
                         label: 'Banking & UPI Compatibility',
                         trailing: Icon(

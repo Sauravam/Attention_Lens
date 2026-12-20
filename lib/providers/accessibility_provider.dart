@@ -49,6 +49,11 @@ final accessibilityEnabledProvider =
   AccessibilityStatusNotifier.new,
 );
 
+final nativeEnforcementHealthProvider =
+    FutureProvider<NativeEnforcementHealth>((ref) {
+  return ref.read(accessibilityBridgeServiceProvider).getNativeHealth();
+});
+
 /// Coordinates Phase 4 (#9) & v1.6 live content classification, 5s-debounced
 /// `ContentSessionTracker` persistence, native rule syncing, and dual-scope
 /// overrides (`this session only` vs `always`).

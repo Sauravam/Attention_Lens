@@ -1,10 +1,13 @@
 package com.attentionlens.attention_lens
 
+import android.app.AppOpsManager
 import android.app.KeyguardManager
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.PowerManager
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,6 +22,14 @@ import java.util.Locale
  * - Persists live foreground seconds per local date so usage survives process kills & reboots.
  * - Appends overlay show/dismiss telemetry (`overdrawn_overlay`) for SQLite logging & v2 export.
  */
+data class SnapshotLoadMeta(
+    val snapshot: EnforcementSnapshot,
+    val snapshotMissing: Boolean,
+    val isStale: Boolean,
+    val rawSnapshotDate: String?,
+    val snapshotAgeMs: Long,
+)
+
 object NativeSnapshotStore {
     private const val PREFS_NAME = "FlutterSharedPreferences"
     private const val KEY_SNAPSHOT_JSON = "flutter.native_enforcement_snapshot_v1"
@@ -31,6 +42,11 @@ object NativeSnapshotStore {
     private const val KEY_COOLDOWN_TARGET = "flutter.protection_cooldown_target_feature"
     private const val KEY_COOLDOWN_UNTIL_MS = "flutter.protection_cooldown_until_ms"
     private const val KEY_PENDING_PROTECTION_EVENTS = "flutter.native_pending_protection_events_json"
+    private const val KEY_MIGRATION_V171_DONE = "flutter.migration_v171_protection_done"
+    private const val KEY_RESYNC_NEEDED = "flutter.native_snapshot_resync_needed"
+    private const val KEY_MISSED_REASON = "flutter.native_missed_enforcement_reason"
+    private const val KEY_MISSED_TS = "flutter.native_missed_enforcement_ts"
+    private const val KEY_USER_DISABLED_PROTECTION = "flutter.user_disabled_protection_explicitly"
 
     private const val LAUNCHER_CACHE_TTL_MS = 5 * 60 * 1000L
 
@@ -50,6 +66,14 @@ object NativeSnapshotStore {
 
     fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun getOverlayBackgroundStyle(context: Context): OverlayBackgroundStyle {
+        val raw = prefs(context).getString("flutter.overlay_background_style", null)
+        return OverlayBackgroundStyle.fromPref(raw)
+    }
+
+    fun isPauseAudioOnOverlayEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("flutter.overlay_pause_audio_enabled", true)
 
     fun saveSnapshotJson(context: Context, json: String) {
         val now = System.currentTimeMillis()
@@ -156,7 +180,12 @@ object NativeSnapshotStore {
     fun loadEffectiveSnapshot(
         context: Context,
         nowMs: Long = System.currentTimeMillis(),
-    ): EnforcementSnapshot {
+    ): EnforcementSnapshot = loadEffectiveSnapshotWithMeta(context, nowMs).snapshot
+
+    fun loadEffectiveSnapshotWithMeta(
+        context: Context,
+        nowMs: Long = System.currentTimeMillis(),
+    ): SnapshotLoadMeta {
         OverdrawnDecisionEngine.ensureCuratedCatalogLoaded(context)
         applyExpiredCooldownIfNeeded(context, nowMs)
         val p = prefs(context)
@@ -171,6 +200,10 @@ object NativeSnapshotStore {
 
         // 1. Prefer unified snapshot from Flutter if its date matches today (in-memory JSON cache).
         val rawSnapshot = p.getString(KEY_SNAPSHOT_JSON, null)
+        val parsedAnyDate = EnforcementSnapshot.fromJson(rawSnapshot)
+        val rawDate = parsedAnyDate?.date
+        val rawUpdatedAtMs = parsedAnyDate?.updatedAtMs ?: 0L
+        val ageMs = if (rawUpdatedAtMs > 0L) (nowMs - rawUpdatedAtMs).coerceAtLeast(0L) else -1L
         val fresh = if (rawSnapshot != null &&
             rawSnapshot == cachedRawSnapshotJson &&
             today == cachedSnapshotDate &&
@@ -178,13 +211,16 @@ object NativeSnapshotStore {
         ) {
             cachedParsedSnapshot
         } else {
-            val parsed = EnforcementSnapshot.fromJsonIfCurrent(rawSnapshot, today)
+            val parsed = if (parsedAnyDate != null && parsedAnyDate.isForDate(today)) parsedAnyDate else null
             cachedRawSnapshotJson = rawSnapshot
             cachedSnapshotDate = today
             cachedParsedSnapshot = parsed
             parsed
         }
         if (fresh != null) {
+            if (p.getBoolean(KEY_RESYNC_NEEDED, false)) {
+                p.edit().putBoolean(KEY_RESYNC_NEEDED, false).apply()
+            }
             val effectiveRules = if (fresh.allowedRules.isNotEmpty()) {
                 fresh.allowedRules
             } else {
@@ -195,7 +231,7 @@ object NativeSnapshotStore {
             } else {
                 fresh.focusTimerActive
             }
-            return fresh.copy(
+            val eff = fresh.copy(
                 pauseUntilMs = maxOf(fresh.pauseUntilMs, pauseUntilMs),
                 pausesUsedToday = maxOf(fresh.pausesUsedToday, pausesUsed),
                 exemptPackages = fresh.exemptPackages + loadUserAllowlist(p),
@@ -205,6 +241,13 @@ object NativeSnapshotStore {
                 protectionEnabled = protectionMasterEnabled,
                 contentDetectionEnabled = contentDetectionEnabled,
                 liveTrackingEnabled = liveTrackingEnabled,
+            )
+            return SnapshotLoadMeta(
+                snapshot = eff,
+                snapshotMissing = false,
+                isStale = false,
+                rawSnapshotDate = rawDate,
+                snapshotAgeMs = ageMs,
             )
         }
 
@@ -220,7 +263,7 @@ object NativeSnapshotStore {
             .map { it.packageId }
             .toSet()
 
-        return EnforcementSnapshot(
+        val fallback = EnforcementSnapshot(
             date = today,
             updatedAtMs = 0L,
             effectiveBudgetSource = budgetSource,
@@ -241,6 +284,163 @@ object NativeSnapshotStore {
             contentDetectionEnabled = contentDetectionEnabled,
             liveTrackingEnabled = liveTrackingEnabled,
         )
+        val staleWrongDate = !rawSnapshot.isNullOrBlank() && parsedAnyDate != null && !parsedAnyDate.isForDate(today)
+        if (staleWrongDate && !p.getBoolean(KEY_RESYNC_NEEDED, false)) {
+            p.edit().putBoolean(KEY_RESYNC_NEEDED, true).apply()
+        }
+        return SnapshotLoadMeta(
+            snapshot = fallback,
+            snapshotMissing = rawSnapshot.isNullOrBlank(),
+            isStale = staleWrongDate,
+            rawSnapshotDate = rawDate,
+            snapshotAgeMs = ageMs,
+        )
+    }
+
+    /**
+     * One-shot idempotent upgrade migration for v1.7.1:
+     * - Clears stale/expired pause or payment timers left over from older versions.
+     * - Restores master protection & live tracking flags unless explicitly disabled
+     *   by the user after cooldown, and realigns operating mode when Accessibility is active.
+     */
+    fun migrateUpgradeIfNeeded(
+        context: Context,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val p = prefs(context)
+        val alreadyMigrated = p.getBoolean(KEY_MIGRATION_V171_DONE, false)
+        val pauseUntil = readLongPref(p, "flutter.pause_until_ts")
+        val payUntil = readLongPref(p, "flutter.payment_mode_until_ms")
+        val editor = p.edit()
+        var dirty = false
+
+        if (pauseUntil > 0L && nowMs >= pauseUntil) {
+            editor.putLong("flutter.pause_until_ts", 0L)
+            dirty = true
+        }
+        if (payUntil > 0L && nowMs >= payUntil) {
+            PaymentModeManager.getStatus(context, nowMs)
+        }
+
+        if (!alreadyMigrated) {
+            editor.putBoolean(KEY_MIGRATION_V171_DONE, true)
+            val explicitOff = p.getBoolean(KEY_USER_DISABLED_PROTECTION, false)
+            val pendingCooldownTarget = p.getString(KEY_COOLDOWN_TARGET, null)?.trim()
+            if (!explicitOff && pendingCooldownTarget.isNullOrEmpty()) {
+                if (!p.getBoolean("flutter.protection_master_enabled", true)) {
+                    editor.putBoolean("flutter.protection_master_enabled", true)
+                }
+                if (!p.getBoolean("flutter.notif_fg_monitor_enabled", true)) {
+                    editor.putBoolean("flutter.notif_fg_monitor_enabled", true)
+                }
+            }
+            val currentMode = ProtectionMode.normalize(p.getString("flutter.protection_mode", null))
+            val accEnabled = AttentionAccessibilityService.isServiceEnabled(context)
+            if (accEnabled && currentMode != ProtectionMode.PAYMENT_SAFE) {
+                editor.putString("flutter.protection_mode", ProtectionMode.FULL)
+                editor.putString("flutter.pre_payment_protection_mode", ProtectionMode.FULL)
+            } else if (p.getString("flutter.protection_mode", null).isNullOrBlank()) {
+                editor.putString(
+                    "flutter.protection_mode",
+                    if (accEnabled) ProtectionMode.FULL else ProtectionMode.BASIC,
+                )
+            }
+            editor.putBoolean(KEY_RESYNC_NEEDED, true)
+            dirty = true
+        }
+        if (dirty) editor.apply()
+    }
+
+    fun isResyncRequested(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_RESYNC_NEEDED, false)
+
+    fun recordMissedEnforcement(
+        context: Context,
+        reason: String,
+        packageId: String?,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        prefs(context).edit()
+            .putString(KEY_MISSED_REASON, if (packageId.isNullOrBlank()) reason else "$reason ($packageId)")
+            .putLong(KEY_MISSED_TS, nowMs)
+            .apply()
+    }
+
+    fun clearMissedEnforcement(context: Context) {
+        val p = prefs(context)
+        if (p.contains(KEY_MISSED_REASON) || p.contains(KEY_MISSED_TS)) {
+            p.edit().remove(KEY_MISSED_REASON).remove(KEY_MISSED_TS).apply()
+        }
+    }
+
+    fun getMissedEnforcement(context: Context, nowMs: Long = System.currentTimeMillis()): Pair<String?, Long> {
+        val p = prefs(context)
+        val ts = readLongPref(p, KEY_MISSED_TS)
+        if (ts <= 0L || nowMs - ts > 120_000L) return null to 0L
+        return p.getString(KEY_MISSED_REASON, null) to ts
+    }
+
+    fun reconcileWithUsageStatsIfAllowed(
+        context: Context,
+        snapshot: EnforcementSnapshot,
+        accumulator: LiveSpendAccumulator,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            @Suppress("DEPRECATION")
+            appOps.unsafeCheckOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                android.os.Process.myUid(),
+                context.packageName,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                android.os.Process.myUid(),
+                context.packageName,
+            )
+        }
+        if (mode != AppOpsManager.MODE_ALLOWED) return false
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+            ?: return false
+
+        val cal = java.util.Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val intervals = UsageOverlapHelper.extractAppIntervals(usm, cal.timeInMillis, nowMs)
+        if (intervals.isEmpty()) return false
+
+        val today = todayDateKey(nowMs)
+        val catSecs = UsageOverlapHelper.aggregateCategorySeconds(intervals) { pkg ->
+            ActiveWindowRegistry.activeContentCategoryFor(pkg)
+                ?: snapshot.packageCategories[pkg]
+                ?: OverdrawnDecisionEngine.fallbackCategoryForPackage(pkg)
+        }
+        val pkgStats = UsageOverlapHelper.aggregatePackageStats(intervals)
+        val pkgSecs = pkgStats.mapValues { (_, v) -> v.first }
+
+        val p = prefs(context)
+        val simUntilMs = if (DebugStateDumpReceiver.isDebuggableBuild(context)) {
+            readLongPref(p, "flutter.debug_sim_social_override_until_ms")
+        } else {
+            0L
+        }
+        val simActive = simUntilMs > nowMs
+        accumulator.reconcileExactSeconds(
+            today,
+            if (simActive) catSecs.filterKeys { it != "social" } else catSecs,
+        )
+        accumulator.reconcilePackageExactSeconds(
+            today,
+            if (simActive) pkgSecs.filterKeys { it != "com.instagram.android" } else pkgSecs,
+        )
+        return true
     }
 
     /**
@@ -331,26 +531,26 @@ object NativeSnapshotStore {
         p.getString("$KEY_LIVE_SECONDS_PREFIX$today", null)?.let { raw ->
             try {
                 val obj = JSONObject(raw)
-                val secs = mutableMapOf<String, Int>()
+                val secs = mutableMapOf<String, Long>()
                 for (k in obj.keys()) {
-                    val wholeMin = (obj.optLong(k, 0L) / 60L).toInt()
-                    if (wholeMin > 0) secs[k] = wholeMin
+                    val v = obj.optLong(k, 0L)
+                    if (v > 0L) secs[k] = v
                 }
                 if (secs.isNotEmpty()) {
-                    accumulator.reconcileSyncedMinutes(today, secs)
+                    accumulator.reconcileExactSeconds(today, secs)
                 }
             } catch (_: Exception) {}
         }
         p.getString("$KEY_LIVE_PKG_SECONDS_PREFIX$today", null)?.let { raw ->
             try {
                 val obj = JSONObject(raw)
-                val pkgMins = mutableMapOf<String, Int>()
+                val pkgSecs = mutableMapOf<String, Long>()
                 for (k in obj.keys()) {
-                    val wholeMin = (obj.optLong(k, 0L) / 60L).toInt()
-                    if (wholeMin > 0) pkgMins[k] = wholeMin
+                    val v = obj.optLong(k, 0L)
+                    if (v > 0L) pkgSecs[k] = v
                 }
-                if (pkgMins.isNotEmpty()) {
-                    accumulator.reconcileSyncedPackageMinutes(today, pkgMins)
+                if (pkgSecs.isNotEmpty()) {
+                    accumulator.reconcilePackageExactSeconds(today, pkgSecs)
                 }
             } catch (_: Exception) {}
         }
@@ -362,14 +562,14 @@ object NativeSnapshotStore {
         nowMs: Long = System.currentTimeMillis(),
     ) {
         val today = todayDateKey(nowMs)
-        val mins = accumulator.effectiveMinutesMap(today)
+        val secs = accumulator.effectiveSecondsMap(today)
         val obj = JSONObject()
-        for ((cat, m) in mins) {
-            obj.put(cat, m * 60L)
+        for ((cat, s) in secs) {
+            obj.put(cat, s.coerceAtLeast(0L))
         }
         val pkgObj = JSONObject()
-        for ((pkg, m) in accumulator.effectivePackageMinutesMap(today)) {
-            pkgObj.put(pkg, m * 60L)
+        for ((pkg, s) in accumulator.effectivePackageSecondsMap(today)) {
+            pkgObj.put(pkg, s.coerceAtLeast(0L))
         }
         prefs(context).edit()
             .putString("$KEY_LIVE_SECONDS_PREFIX$today", obj.toString())

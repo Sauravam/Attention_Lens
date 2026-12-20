@@ -261,6 +261,8 @@ class _PermissionsProtectionScreenState
     final isLight = brightness == Brightness.light;
     final state = ref.watch(permissionProtectionProvider);
     final notifPrefs = ref.watch(notificationPrefsProvider);
+    final modeState = ref.watch(protectionModeProvider);
+    final nativeHealth = ref.watch(nativeEnforcementHealthProvider).valueOrNull;
     final guidance = PermissionGuidanceCatalog.forVendor(state.oemVendor);
 
     final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -275,6 +277,8 @@ class _PermissionsProtectionScreenState
       os: state,
       prefs: notifPrefs,
       cooldown: cooldown,
+      mode: modeState.mode,
+      missedEnforcementReason: nativeHealth?.missedEnforcementReason,
       nowMs: nowMs,
     );
     final modeStyle = _modeBannerStyle(health.level, isLight);
@@ -482,13 +486,59 @@ class _PermissionsProtectionScreenState
                       ),
                     ),
 
-                    if (state.restrictedSettingsLikely) ...[
+                    if (state.restrictedSettingsLikely &&
+                        modeState.mode == OperatingMode.full) ...[
                       const SizedBox(height: 12),
                       RestrictedSettingsCard(
                         brightness: brightness,
                         onOpenAppInfo: bridge.openAppInfoSettings,
                       ),
                     ],
+
+                    const SizedBox(height: 12),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => context.push(AppRoutes.overlayDoctor),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceInfo(brightness),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: AppColors.borderInfo(brightness),
+                            width: 1.5,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.medical_services_outlined,
+                              color: AppColors.onSurfaceInfo(brightness),
+                              size: 20,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                "Why isn't the overlay showing? (Overlay Doctor)",
+                                style: AppTypography.spaceGrotesk(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.onSurfaceInfo(brightness),
+                                ),
+                              ),
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              color: AppColors.onSurfaceInfo(brightness),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
 
                     const SizedBox(height: 12),
                     if (state.accessibilityEnabled || state.overlayGranted) ...[
@@ -869,6 +919,23 @@ class _PermissionsProtectionScreenState
                         desiredEnabled: v,
                       ),
                     ),
+
+                    const SizedBox(height: 24),
+                    _OverlayAppearanceSectionCard(
+                      brightness: brightness,
+                      backgroundStyle: notifPrefs.overlayBackgroundStyle,
+                      pauseAudio: notifPrefs.pauseAudioOnOverlay,
+                      onStyleSelected: (style) => ref
+                          .read(notificationPrefsProvider.notifier)
+                          .update(
+                            notifPrefs.copyWith(overlayBackgroundStyle: style),
+                          ),
+                      onPauseAudioChanged: (enabled) => ref
+                          .read(notificationPrefsProvider.notifier)
+                          .update(
+                            notifPrefs.copyWith(pauseAudioOnOverlay: enabled),
+                          ),
+                    ),
                   ],
                 ),
               ),
@@ -1081,6 +1148,150 @@ class _OperatingModeSectionCard extends StatelessWidget {
                     onPressed: onOpenTroubleshooter,
                     icon: const Icon(Icons.help_outline_rounded, size: 18),
                     label: const Text('Trouble opening banking/UPI apps?'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _OverlayAppearanceSectionCard extends StatelessWidget {
+  final Brightness brightness;
+  final String backgroundStyle;
+  final bool pauseAudio;
+  final ValueChanged<String> onStyleSelected;
+  final ValueChanged<bool> onPauseAudioChanged;
+
+  const _OverlayAppearanceSectionCard({
+    required this.brightness,
+    required this.backgroundStyle,
+    required this.pauseAudio,
+    required this.onStyleSelected,
+    required this.onPauseAudioChanged,
+  });
+
+  static const _styles = [
+    (id: 'light_dim', label: 'Light dim (default)'),
+    (id: 'no_dim', label: 'No dim'),
+    (id: 'dark', label: 'Dark'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final isLight = brightness == Brightness.light;
+    final fg = AppColors.primaryText(brightness);
+    final sub = AppColors.secondaryText(brightness);
+    final border = isLight ? AppColors.lightBorder : AppColors.darkBorder;
+    final bg = isLight ? AppColors.lightSurface : AppColors.darkSurface;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'OVERLAY APPEARANCE & SOUND',
+          style: AppTypography.spaceGrotesk(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.7,
+            color: sub,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: border, width: 2),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Overlay background',
+                style: AppTypography.spaceGrotesk(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: fg,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final opt in _styles)
+                    ChoiceChip(
+                      key: Key('overlay_bg_${opt.id}'),
+                      label: Text(
+                        opt.label,
+                        style: AppTypography.spaceGrotesk(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: backgroundStyle == opt.id
+                              ? AppColors.accentText(brightness)
+                              : fg,
+                        ),
+                      ),
+                      selected: backgroundStyle == opt.id,
+                      onSelected: (_) => onStyleSelected(opt.id),
+                      selectedColor: AppColors.surfaceAccent(brightness),
+                      backgroundColor: bg,
+                      side: BorderSide(
+                        color: backgroundStyle == opt.id
+                            ? AppColors.borderAccent(brightness)
+                            : border.withValues(alpha: 0.6),
+                        width: backgroundStyle == opt.id ? 1.8 : 1.0,
+                      ),
+                      materialTapTargetSize: MaterialTapTargetSize.padded,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'The overlay covers the blocked app edge-to-edge; in every style, the app underneath is not usable.',
+                style: AppTypography.spaceGrotesk(
+                  fontSize: 12,
+                  color: sub,
+                  height: 1.35,
+                ),
+              ),
+              const Divider(height: 22),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Pause sound while the overlay is shown',
+                          style: AppTypography.spaceGrotesk(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: fg,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Requests temporary audio focus so videos and music pause until you leave.',
+                          style: AppTypography.spaceGrotesk(
+                            fontSize: 12,
+                            color: sub,
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Switch(
+                    key: const Key('overlay_pause_audio_switch'),
+                    value: pauseAudio,
+                    onChanged: onPauseAudioChanged,
                   ),
                 ],
               ),

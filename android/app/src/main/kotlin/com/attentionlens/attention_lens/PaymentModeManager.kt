@@ -137,6 +137,8 @@ object PaymentModeManager {
             .apply()
 
         SingleOverlayCoordinator.dismissAll("payment_mode_enabled")
+        OverlayAudioFocusCoordinator.release()
+        NativeSnapshotStore.clearMissedEnforcement(context)
         AttentionAccessibilityService.requestDisableForPaymentMode()
 
         // Cancel any lingering budget-overrun popups immediately.
@@ -258,7 +260,10 @@ object PaymentModeManager {
 
         if (normalized == ProtectionMode.BASIC) {
             // Basic mode uses Usage Access without Accessibility Service.
+            NativeSnapshotStore.clearMissedEnforcement(context)
             AttentionAccessibilityService.requestDisableForPaymentMode()
+        } else {
+            NativeSnapshotStore.clearMissedEnforcement(context)
         }
 
         if (prev != normalized) {

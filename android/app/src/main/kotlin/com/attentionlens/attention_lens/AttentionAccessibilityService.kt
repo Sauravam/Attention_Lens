@@ -34,11 +34,12 @@ import kotlin.math.max
 class AttentionAccessibilityService : AccessibilityService() {
 
     companion object {
-        private const val DEBOUNCE_WINDOW_MS = 280L
+        private const val DEBOUNCE_WINDOW_MS = 150L
         private const val CONTENT_SCAN_THROTTLE_MS = 1000L
-        private const val LIVE_TICK_INTERVAL_MS = 5000L
+        private const val LIVE_TICK_INTERVAL_MS = 2500L
         private const val OVERLAY_VERIFY_INTERVAL_MS = 500L
         private const val MAX_OVERLAY_UNVERIFIED_MS = 2500L
+        private const val USAGE_RECONCILE_INTERVAL_TICKS = 12 // ~30s @ 2.5s tick
 
         @Volatile
         var instance: AttentionAccessibilityService? = null
@@ -90,7 +91,9 @@ class AttentionAccessibilityService : AccessibilityService() {
     private val decisionExecutor = Executors.newSingleThreadExecutor()
     private val isDestroyed = AtomicBoolean(false)
     private lateinit var overlayManager: BlockOverlayManager
+    private lateinit var fallbackOverlayManager: BlockOverlayManager
     private lateinit var engine: OverdrawnDecisionEngine
+    private var liveTickCount = 0
 
     @Volatile
     private var screenInteractive = true
@@ -116,6 +119,7 @@ class AttentionAccessibilityService : AccessibilityService() {
                 Intent.ACTION_USER_BACKGROUND -> {
                     screenInteractive = false
                     dismissImmediately("screen_or_user_switch")
+                    OverlayAudioFocusCoordinator.release()
                 }
                 Intent.ACTION_PACKAGE_ADDED,
                 Intent.ACTION_PACKAGE_CHANGED,
@@ -148,12 +152,28 @@ class AttentionAccessibilityService : AccessibilityService() {
         override fun run() {
             if (isDestroyed.get() || !screenInteractive) {
                 SingleOverlayCoordinator.dismissAll("verify_inactive")
+                traceEarlyDecision(
+                    source = "accessibility_verify",
+                    foregroundPackage = null,
+                    foregroundSource = "none",
+                    reasonCode = GateReasonCode.SCREEN_OFF_OR_LOCKED,
+                    detail = "verify_inactive:destroyed=${isDestroyed.get()}:interactive=$screenInteractive",
+                    liveWindows = emptyList(),
+                )
                 return
             }
             if (!overlayManager.isShowing()) return
             val now = System.currentTimeMillis()
             if (lastOverlayVerifiedAtMs > 0L && now - lastOverlayVerifiedAtMs > MAX_OVERLAY_UNVERIFIED_MS) {
                 dismissImmediately("stale_gate_timeout")
+                traceEarlyDecision(
+                    source = "accessibility_verify",
+                    foregroundPackage = ActiveWindowRegistry.latestActivePackage,
+                    foregroundSource = "registry",
+                    reasonCode = GateReasonCode.GATE_VERIFY_FAILED,
+                    detail = "stale_gate_timeout:${now - lastOverlayVerifiedAtMs}ms",
+                    liveWindows = collectLiveWindows(),
+                )
                 return
             }
             evaluateAndRender(allowOverlayShow = true)
@@ -187,6 +207,19 @@ class AttentionAccessibilityService : AccessibilityService() {
                 decisionExecutor.execute {
                     if (isDestroyed.get()) return@execute
                     val today = NativeSnapshotStore.todayDateKey(now)
+                    liveTickCount++
+                    if (liveTickCount % USAGE_RECONCILE_INTERVAL_TICKS == 1) {
+                        val snap = NativeSnapshotStore.loadEffectiveSnapshot(
+                            this@AttentionAccessibilityService,
+                            now,
+                        )
+                        NativeSnapshotStore.reconcileWithUsageStatsIfAllowed(
+                            this@AttentionAccessibilityService,
+                            snap,
+                            engine.spendAccumulator,
+                            now,
+                        )
+                    }
                     engine.spendAccumulator.recordForegroundElapsed(
                         todayDate = today,
                         elapsedSeconds = deltaSec,
@@ -219,13 +252,18 @@ class AttentionAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         isDestroyed.set(false)
+        DebugStateDumpReceiver.ensureRegistered(this)
         NeverBlockCatalog.ensureLoaded(this)
         FinancialAppsCatalog.ensureLoaded(this)
         engine = OverdrawnDecisionEngine(packageName)
         overlayManager = BlockOverlayManager(this, useAccessibilityOverlay = true)
+        fallbackOverlayManager = BlockOverlayManager(this, useAccessibilityOverlay = false)
 
         val now = System.currentTimeMillis()
+        NativeSnapshotStore.migrateUpgradeIfNeeded(this, now)
         NativeSnapshotStore.restorePersistedLiveSeconds(this, engine.spendAccumulator, now)
+        val initialSnap = NativeSnapshotStore.loadEffectiveSnapshot(this, now)
+        NativeSnapshotStore.reconcileWithUsageStatsIfAllowed(this, initialSnap, engine.spendAccumulator, now)
         NativeSnapshotStore.touchHeartbeat(this, now)
 
         screenInteractive = NativeSnapshotStore.isScreenInteractive(this)
@@ -252,8 +290,12 @@ class AttentionAccessibilityService : AccessibilityService() {
         if (::overlayManager.isInitialized) {
             overlayManager.destroy()
         }
+        if (::fallbackOverlayManager.isInitialized) {
+            fallbackOverlayManager.destroy()
+        }
         instance = null
         latestVisibleWindows = emptyList()
+        OverlayAudioFocusCoordinator.release()
         PaymentModeManager.requestTileRefresh(this)
         return super.onUnbind(intent)
     }
@@ -271,18 +313,23 @@ class AttentionAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {}
         if (::overlayManager.isInitialized) {
             overlayManager.destroy()
+        }
+        if (::fallbackOverlayManager.isInitialized) {
+            fallbackOverlayManager.destroy()
         } else {
             SingleOverlayCoordinator.dismissAll("service_destroyed")
         }
         instance = null
         latestVisibleWindows = emptyList()
         ActiveWindowRegistry.clear()
+        OverlayAudioFocusCoordinator.release()
         PaymentModeManager.requestTileRefresh(this)
         super.onDestroy()
     }
 
     override fun onInterrupt() {
         dismissImmediately("service_interrupted")
+        OverlayAudioFocusCoordinator.release()
         lastForegroundContentPkg?.let {
             emitContentLifecycleEvent("service_disabled", it)
             lastForegroundContentPkg = null
@@ -321,7 +368,19 @@ class AttentionAccessibilityService : AccessibilityService() {
         if (event == null || !screenInteractive || isDestroyed.get()) return
         val pkg = event.packageName?.toString()
         if (pkg == packageName) {
-            dismissImmediately("self_app_active")
+            val liveWins = collectLiveWindows()
+            val selfAppVisible = liveWins.any {
+                it.type == LiveWindowInfo.TYPE_APPLICATION &&
+                    it.packageId == packageName &&
+                    (it.isFocused || it.isActive)
+            }
+            val anyOverlayShowing = (::overlayManager.isInitialized && overlayManager.isShowing()) ||
+                (::fallbackOverlayManager.isInitialized && fallbackOverlayManager.isShowing())
+            // Events emitted by Attention Lens's own overlay windows (TYPE_ACCESSIBILITY_OVERLAY /
+            // TYPE_APPLICATION_OVERLAY) arrive with packageName == self; never let them self-dismiss!
+            if (selfAppVisible || !anyOverlayShowing) {
+                dismissImmediately("self_app_active")
+            }
             return
         }
 
@@ -335,6 +394,14 @@ class AttentionAccessibilityService : AccessibilityService() {
                 lastForegroundContentPkg = null
             }
             dismissImmediately(if (modeStatus.isPaymentModeActive) "payment_mode" else "protection_off")
+            traceEarlyDecision(
+                source = "accessibility_event",
+                foregroundPackage = pkg,
+                foregroundSource = "accessibility_event",
+                reasonCode = if (modeStatus.isPaymentModeActive) GateReasonCode.MODE_MINIMAL else GateReasonCode.PROTECTION_FLAG_OFF,
+                detail = if (modeStatus.isPaymentModeActive) "payment_mode_active" else "protection_master_enabled=false",
+                liveWindows = emptyList(),
+            )
             return
         }
 
@@ -391,6 +458,15 @@ class AttentionAccessibilityService : AccessibilityService() {
             ActiveWindowRegistry.setActiveContentCategory(visibleFinancialPkg, null)
             lastForegroundContentPkg = null
             dismissImmediately("financial_app:$visibleFinancialPkg")
+            traceEarlyDecision(
+                source = "accessibility_event",
+                foregroundPackage = visibleFinancialPkg,
+                foregroundSource = "focused_app_window",
+                reasonCode = GateReasonCode.FINANCIAL_APP,
+                detail = "financial_app:$visibleFinancialPkg",
+                liveWindows = liveWindows,
+                financialMatch = true,
+            )
             return
         }
 
@@ -463,6 +539,21 @@ class AttentionAccessibilityService : AccessibilityService() {
         if (!preGate.allowEvaluation) {
             lastSafetyGateReason = preGate.blockReason
             dismissImmediately(preGate.blockReason ?: "safety_gate_blocked")
+            traceEarlyDecision(
+                source = "accessibility_event_pregate",
+                foregroundPackage = focusedPkg ?: pkg,
+                foregroundSource = if (focusedPkg != null) "focused_app_window" else "accessibility_event",
+                reasonCode = DecisionTraceRecorder.mapBlockReasonToCode(
+                    preGate.blockReason,
+                    GateReasonCode.SYSTEM_WINDOW_ON_TOP,
+                ),
+                detail = preGate.blockReason ?: "safety_gate_blocked",
+                liveWindows = liveWindows,
+                allowedMatch = preGate.blockReason?.startsWith("protected_app_on_top:allowed") == true,
+                neverBlockMatch = preGate.blockReason?.startsWith("protected_app_on_top:never_block") == true,
+                financialMatch = preGate.blockReason == "financial_cooldown_10s" ||
+                    preGate.blockReason?.startsWith("protected_app_on_top:financial") == true,
+            )
             return
         }
 
@@ -470,7 +561,8 @@ class AttentionAccessibilityService : AccessibilityService() {
             handler.removeCallbacks(debouncedEvalRunnable)
             handler.postDelayed(debouncedEvalRunnable, DEBOUNCE_WINDOW_MS)
         } else if (overlayManager.isShowing() || activeAccountingCategories.isEmpty()) {
-            scheduleImmediateEvaluation()
+            handler.removeCallbacks(debouncedEvalRunnable)
+            handler.postDelayed(debouncedEvalRunnable, DEBOUNCE_WINDOW_MS)
         }
     }
 
@@ -540,7 +632,8 @@ class AttentionAccessibilityService : AccessibilityService() {
             RuntimeSafetyResolver.noteFinancialAppForeground(financialWin.packageId, now)
         }
 
-        val snapshot = NativeSnapshotStore.loadEffectiveSnapshot(this, now)
+        val meta = NativeSnapshotStore.loadEffectiveSnapshotWithMeta(this, now)
+        val snapshot = meta.snapshot
         val screenBounds = readScreenBounds()
         val safeInsets = readSafeInsets()
 
@@ -564,6 +657,29 @@ class AttentionAccessibilityService : AccessibilityService() {
         activeAccountingCategories = result.activeCategoriesForAccounting
         activeAccountingPackages = result.activePackagesForAccounting
 
+        val payStatus = PaymentModeManager.getStatus(this, now)
+        val accSetting = isServiceEnabled(this)
+        val featureFlags = mapOf(
+            "protectionEnabled" to snapshot.protectionEnabled,
+            "contentDetectionEnabled" to snapshot.contentDetectionEnabled,
+            "liveTrackingEnabled" to snapshot.liveTrackingEnabled,
+            "accessibilityEnabled" to accSetting,
+            "overlayGranted" to android.provider.Settings.canDrawOverlays(this),
+            "usageGranted" to hasUsagePermissionQuick(),
+        )
+        val spentSummary = DecisionTraceRecorder.buildSpentVsLimitSummary(
+            snapshot = snapshot,
+            accumulator = engine.spendAccumulator,
+            todayDate = today,
+        )
+        val winSummary = DecisionTraceRecorder.summarizeWindows(liveWindows)
+        val pauseActive = now < snapshot.pauseUntilMs
+        val snapNote = buildString {
+            append(result.matchDetail ?: result.gateReason ?: "evaluated")
+            if (meta.snapshotMissing) append(" [snapshot_missing]")
+            if (meta.isStale) append(" [snapshot_wrong_date:${meta.rawSnapshotDate}]")
+        }
+
         handler.post {
             if (isDestroyed.get()) return@post
             handler.removeCallbacks(contentGraceRunnable)
@@ -576,6 +692,40 @@ class AttentionAccessibilityService : AccessibilityService() {
                 handler.removeCallbacks(overlayVerifyRunnable)
                 lastOverlayVerifiedAtMs = 0L
                 overlayManager.dismiss(result.gateReason ?: "left_app")
+                if (::fallbackOverlayManager.isInitialized) {
+                    fallbackOverlayManager.dismiss(result.gateReason ?: "left_app")
+                }
+                DecisionTraceRecorder.recordSimple(
+                    context = this,
+                    source = "accessibility_eval",
+                    mode = payStatus.protectionMode,
+                    featureFlags = featureFlags,
+                    snapshotDate = meta.rawSnapshotDate ?: today,
+                    snapshotAgeMs = meta.snapshotAgeMs,
+                    budgetSource = snapshot.effectiveBudgetSource,
+                    foregroundPackage = result.foregroundPackage,
+                    foregroundSource = result.foregroundSource,
+                    resolvedCategory = result.resolvedCategory,
+                    categorySource = result.categorySource,
+                    spentVsLimit = spentSummary,
+                    allowedMatch = result.allowedMatch,
+                    neverBlockMatch = result.neverBlockMatch,
+                    financialMatch = result.financialMatch,
+                    pauseActive = pauseActive,
+                    pauseUntilMs = snapshot.pauseUntilMs,
+                    paymentModeActive = payStatus.isPaymentModeActive,
+                    paymentUntilMs = payStatus.untilMs,
+                    windowSummary = winSummary,
+                    overlayMechanism = "NONE",
+                    outcome = "NOT_SHOWN",
+                    reasonCode = if (!allowOverlayShow && !result.dismissAll) {
+                        GateReasonCode.RATE_LIMITED
+                    } else {
+                        result.reasonCode
+                    },
+                    detail = snapNote,
+                    nowMs = now,
+                )
                 return@post
             }
 
@@ -584,43 +734,165 @@ class AttentionAccessibilityService : AccessibilityService() {
                 targets = result.blockedTargets,
                 onGoHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
                 onPaused = { scheduleImmediateEvaluation() },
+                onRenderResult = { targetPkg, ok, mech, err ->
+                    val isSuperseded = err == "SUPERSEDED_BY_OTHER_OWNER"
+                    if (ok) {
+                        NativeSnapshotStore.clearMissedEnforcement(this)
+                    } else if (!isSuperseded &&
+                        ::fallbackOverlayManager.isInitialized &&
+                        fallbackOverlayManager.hasOverlayPermission()
+                    ) {
+                        fallbackOverlayManager.showTargets(
+                            targets = result.blockedTargets,
+                            onGoHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
+                            onPaused = { scheduleImmediateEvaluation() },
+                        )
+                    } else if (!isSuperseded) {
+                        NativeSnapshotStore.recordMissedEnforcement(
+                            context = this,
+                            reason = "Overlay window blocked ($mech: ${err ?: "addView failed"})",
+                            packageId = targetPkg,
+                        )
+                    }
+                    DecisionTraceRecorder.recordSimple(
+                        context = this,
+                        source = "accessibility_eval",
+                        mode = payStatus.protectionMode,
+                        featureFlags = featureFlags,
+                        snapshotDate = meta.rawSnapshotDate ?: today,
+                        snapshotAgeMs = meta.snapshotAgeMs,
+                        budgetSource = snapshot.effectiveBudgetSource,
+                        foregroundPackage = targetPkg,
+                        foregroundSource = result.foregroundSource,
+                        resolvedCategory = result.resolvedCategory,
+                        categorySource = result.categorySource,
+                        spentVsLimit = spentSummary,
+                        allowedMatch = false,
+                        neverBlockMatch = false,
+                        financialMatch = false,
+                        pauseActive = pauseActive,
+                        pauseUntilMs = snapshot.pauseUntilMs,
+                        paymentModeActive = payStatus.isPaymentModeActive,
+                        paymentUntilMs = payStatus.untilMs,
+                        windowSummary = winSummary,
+                        overlayMechanism = if (isSuperseded) "NONE" else mech,
+                        outcome = if (ok) "SHOWN" else if (isSuperseded) "NOT_SHOWN" else "ADDVIEW_FAILED",
+                        reasonCode = if (ok) GateReasonCode.SHOWN else if (isSuperseded) GateReasonCode.RATE_LIMITED else GateReasonCode.ADDVIEW_FAILED,
+                        detail = err ?: snapNote,
+                        nowMs = System.currentTimeMillis(),
+                    )
+                },
             )
             handler.removeCallbacks(overlayVerifyRunnable)
             handler.postDelayed(overlayVerifyRunnable, OVERLAY_VERIFY_INTERVAL_MS)
         }
     }
 
-    private fun readScreenBounds(): WindowBounds {
-        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val b = wm.currentWindowMetrics.bounds
-            WindowBounds(b.left, b.top, b.right, b.bottom)
-        } else {
-            val pt = Point()
-            @Suppress("DEPRECATION")
-            wm.defaultDisplay.getRealSize(pt)
-            WindowBounds(0, 0, pt.x, pt.y)
+    fun getEngineForDiagnostics(): OverdrawnDecisionEngine? =
+        if (::engine.isInitialized) engine else null
+
+    fun testOverlayCard(
+        onResult: (success: Boolean, mechanism: String, errorDetail: String?) -> Unit,
+    ) {
+        if (!::overlayManager.isInitialized) {
+            onResult(false, "TYPE_ACCESSIBILITY_OVERLAY", "SERVICE_NOT_INITIALIZED")
+            return
+        }
+        overlayManager.showTestOverlayCard { ok, mech, err ->
+            if (!ok && ::fallbackOverlayManager.isInitialized && fallbackOverlayManager.hasOverlayPermission()) {
+                fallbackOverlayManager.showTestOverlayCard(onResult)
+            } else {
+                onResult(ok, mech, err)
+            }
         }
     }
 
-    private fun readSafeInsets(): SafeInsets {
-        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val ins: Insets = wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
-                WindowInsets.Type.systemBars() or
-                    WindowInsets.Type.displayCutout() or
-                    WindowInsets.Type.systemGestures()
-            )
-            return SafeInsets(ins.left, ins.top, ins.right, ins.bottom)
+    private fun hasUsagePermissionQuick(): Boolean {
+        return try {
+            val appOps = getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(
+                    android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    android.os.Process.myUid(),
+                    packageName,
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(
+                    android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    android.os.Process.myUid(),
+                    packageName,
+                )
+            }
+            mode == android.app.AppOpsManager.MODE_ALLOWED
+        } catch (_: Exception) {
+            false
         }
-        val dp = resources.displayMetrics.density
-        return SafeInsets(
-            left = (16 * dp).toInt(),
-            top = (28 * dp).toInt(),
-            right = (16 * dp).toInt(),
-            bottom = (48 * dp).toInt(),
+    }
+
+    private fun traceEarlyDecision(
+        source: String,
+        foregroundPackage: String?,
+        foregroundSource: String,
+        reasonCode: String,
+        detail: String,
+        liveWindows: List<LiveWindowInfo>,
+        allowedMatch: Boolean = false,
+        neverBlockMatch: Boolean = false,
+        financialMatch: Boolean = false,
+    ) {
+        val now = System.currentTimeMillis()
+        val today = NativeSnapshotStore.todayDateKey(now)
+        val meta = NativeSnapshotStore.loadEffectiveSnapshotWithMeta(this, now)
+        val snap = meta.snapshot
+        val payStatus = PaymentModeManager.getStatus(this, now)
+        val acc = getEngineForDiagnostics()?.spendAccumulator ?: LiveSpendAccumulator()
+        val spentSummary = DecisionTraceRecorder.buildSpentVsLimitSummary(snap, acc, today)
+        DecisionTraceRecorder.recordSimple(
+            context = this,
+            source = source,
+            mode = payStatus.protectionMode,
+            featureFlags = mapOf(
+                "protectionEnabled" to snap.protectionEnabled,
+                "contentDetectionEnabled" to snap.contentDetectionEnabled,
+                "liveTrackingEnabled" to snap.liveTrackingEnabled,
+                "accessibilityEnabled" to isServiceEnabled(this),
+                "overlayGranted" to android.provider.Settings.canDrawOverlays(this),
+                "usageGranted" to hasUsagePermissionQuick(),
+            ),
+            snapshotDate = meta.rawSnapshotDate ?: today,
+            snapshotAgeMs = meta.snapshotAgeMs,
+            budgetSource = snap.effectiveBudgetSource,
+            foregroundPackage = foregroundPackage,
+            foregroundSource = foregroundSource,
+            resolvedCategory = foregroundPackage?.let { snap.packageCategories[it] },
+            categorySource = if (foregroundPackage != null && snap.packageCategories.containsKey(foregroundPackage)) {
+                "snapshot"
+            } else {
+                "none"
+            },
+            spentVsLimit = spentSummary,
+            allowedMatch = allowedMatch,
+            neverBlockMatch = neverBlockMatch,
+            financialMatch = financialMatch,
+            pauseActive = now < snap.pauseUntilMs,
+            pauseUntilMs = snap.pauseUntilMs,
+            paymentModeActive = payStatus.isPaymentModeActive,
+            paymentUntilMs = payStatus.untilMs,
+            windowSummary = DecisionTraceRecorder.summarizeWindows(liveWindows),
+            overlayMechanism = "NONE",
+            outcome = "NOT_SHOWN",
+            reasonCode = reasonCode,
+            detail = detail,
+            nowMs = now,
         )
     }
+
+    private fun readScreenBounds(): WindowBounds =
+        OverlayInsetsHelper.readScreenBounds(this)
+
+    private fun readSafeInsets(): SafeInsets =
+        OverlayInsetsHelper.readOverlayExclusionInsets(this)
 
     private fun toVisibleWindows(live: List<LiveWindowInfo>): List<VisibleWindowInfo> {
         return live.filter { it.type == LiveWindowInfo.TYPE_APPLICATION && it.packageId.isNotBlank() }

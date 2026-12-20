@@ -99,20 +99,47 @@ object UsageOverlapHelper {
     fun aggregateCategoryMinutes(
         intervals: List<AppInterval>,
         categoryResolver: (String) -> String,
-    ): Map<String, Int> {
+    ): Map<String, Int> =
+        aggregateCategorySeconds(intervals, categoryResolver)
+            .mapValues { (_, sec) -> (sec / 60L).toInt() }
+            .filterValues { it > 0 }
+
+    fun aggregateCategorySeconds(
+        intervals: List<AppInterval>,
+        categoryResolver: (String) -> String,
+    ): Map<String, Long> {
         val byCategory = HashMap<String, MutableList<Pair<Long, Long>>>()
         for (iv in intervals) {
             val cat = categoryResolver(iv.packageName)
             byCategory.getOrPut(cat) { ArrayList() }.add(iv.startMs to iv.endMs)
         }
 
-        val result = HashMap<String, Int>()
+        val result = HashMap<String, Long>()
         for ((cat, spans) in byCategory) {
-            val mergedMs = mergedDurationMs(spans)
-            val mins = (mergedMs / 60_000L).toInt()
-            if (mins > 0) result[cat] = mins
+            val secs = mergedDurationMs(spans) / 1000L
+            if (secs > 0L) result[cat] = secs
         }
         return result
+    }
+
+    fun aggregatePackageStats(
+        intervals: List<AppInterval>,
+    ): Map<String, Pair<Long, Long>> {
+        val spansByPkg = HashMap<String, MutableList<Pair<Long, Long>>>()
+        val lastUsedByPkg = HashMap<String, Long>()
+        for (iv in intervals) {
+            spansByPkg.getOrPut(iv.packageName) { ArrayList() }.add(iv.startMs to iv.endMs)
+            val prev = lastUsedByPkg[iv.packageName] ?: 0L
+            if (iv.endMs > prev) lastUsedByPkg[iv.packageName] = iv.endMs
+        }
+        val out = HashMap<String, Pair<Long, Long>>(spansByPkg.size)
+        for ((pkg, spans) in spansByPkg) {
+            val secs = mergedDurationMs(spans) / 1000L
+            if (secs > 0L) {
+                out[pkg] = secs to (lastUsedByPkg[pkg] ?: 0L)
+            }
+        }
+        return out
     }
 
     /**

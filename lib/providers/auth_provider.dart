@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../repositories/auth_repository.dart';
 import '../models/user_profile.dart';
+import '../services/accessibility_bridge_service.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Repository
@@ -76,6 +77,9 @@ class AuthActions {
 
   /// Launch Google Sign-In flow. Returns silently if user cancels.
   Future<void> signInWithGoogle() async {
+    try {
+      await AccessibilityBridgeService().markOAuthGrace();
+    } catch (_) {}
     await _repo.signInWithGoogle();
   }
 

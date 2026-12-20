@@ -71,6 +71,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        NativeSnapshotStore.migrateUpgradeIfNeeded(this)
         NotificationChannelsHelper.ensureAllChannels(this)
         captureDeepLink(intent)
         registerPackageChangeReceiver()
@@ -85,8 +86,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
-        // Protect Google Sign-In / Credential Manager / Custom Tabs opened from Attention Lens.
-        RuntimeSafetyResolver.markSelfOAuthFlowStarted()
+        // Explicit OAuth/Settings launches trigger self-OAuth grace via tryStartActivity/markOAuthGrace;
+        // do not suppress enforcement globally on normal navigation to Home or other apps.
         super.onPause()
     }
 
@@ -110,6 +111,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        DebugStateDumpReceiver.ensureRegistered(this)
 
         // ── Usage stats channel ──────────────────────────────────────────────
         MethodChannel(
@@ -471,8 +473,10 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "getNativeHealth" -> {
+                    val nowMs = System.currentTimeMillis()
                     val overlayGranted = Settings.canDrawOverlays(this)
-                    val payStatus = PaymentModeManager.getStatus(this)
+                    val payStatus = PaymentModeManager.getStatus(this, nowMs)
+                    val (missedReason, missedTs) = NativeSnapshotStore.getMissedEnforcement(this, nowMs)
                     result.success(
                         mapOf(
                             "lastHeartbeatMs" to NativeSnapshotStore.getLastHeartbeatMs(this),
@@ -480,13 +484,99 @@ class MainActivity : FlutterActivity() {
                             "accessibilityActive" to (AttentionAccessibilityService.instance != null),
                             "accessibilityEnabled" to AttentionAccessibilityService.isServiceEnabled(this),
                             "overlayGranted" to overlayGranted,
+                            "usageGranted" to hasUsageStatsPermission(),
                             "protectionMode" to payStatus.protectionMode,
                             "isPaymentModeActive" to payStatus.isPaymentModeActive,
                             "anyOverlayShowing" to SingleOverlayCoordinator.isAnyOverlayShowing(),
                             "overlayOwner" to SingleOverlayCoordinator.currentOwner().name,
                             "lastSafetyGateReason" to AttentionAccessibilityService.lastSafetyGateReason,
+                            "snapshotResyncNeeded" to NativeSnapshotStore.isResyncRequested(this),
+                            "missedEnforcementReason" to missedReason,
+                            "missedEnforcementTs" to missedTs,
                         )
                     )
+                }
+                "markOAuthGrace" -> {
+                    RuntimeSafetyResolver.markSelfOAuthFlowStarted()
+                    result.success(true)
+                }
+                "getOverlayDoctorReport" -> {
+                    permissionExecutor.execute {
+                        val report = buildOverlayDoctorReport()
+                        runOnUiThread { result.success(report) }
+                    }
+                }
+                "testOverlayNow" -> {
+                    val accSvc = AttentionAccessibilityService.instance
+                    if (accSvc != null) {
+                        accSvc.testOverlayCard { ok, mech, err ->
+                            runOnUiThread {
+                                result.success(mapOf("shown" to ok, "mechanism" to mech, "error" to err))
+                            }
+                        }
+                    } else {
+                        val mgr = BlockOverlayManager(applicationContext, useAccessibilityOverlay = false)
+                        mgr.showTestOverlayCard { ok, mech, err ->
+                            runOnUiThread {
+                                result.success(mapOf("shown" to ok, "mechanism" to mech, "error" to err))
+                            }
+                        }
+                    }
+                }
+                "simulateOverdrawnDebug" -> {
+                    if (!DebugStateDumpReceiver.isDebuggableBuild(this)) {
+                        result.error("NOT_DEBUG", "Simulate overdrawn is only available in debug builds.", null)
+                        return@setMethodCallHandler
+                    }
+                    val nowMs = System.currentTimeMillis()
+                    val today = NativeSnapshotStore.todayDateKey(nowMs)
+                    val p = NativeSnapshotStore.prefs(this)
+                    val uid = p.getString("flutter.active_budget_uid", null)
+                    val simBudgetJson = JSONObject(mapOf("deep_work" to 120, "social" to 1, "learning" to 90, "entertainment" to 45, "utility" to 45)).toString()
+                    val editor = p.edit()
+                        .putString("flutter.budget_allocations_v1", simBudgetJson)
+                        .putString("flutter.budget_committed_allocations_v1", simBudgetJson)
+                        .putString("flutter.native_live_seconds_$today", JSONObject(mapOf("social" to 56L)).toString())
+                        .putLong("flutter.debug_sim_social_override_until_ms", nowMs + 25_000L)
+                    if (!uid.isNullOrEmpty()) {
+                        editor
+                            .putString("flutter.budget_allocations_v1_$uid", simBudgetJson)
+                            .putString("flutter.budget_committed_allocations_v1_$uid", simBudgetJson)
+                            .putString("flutter.budget_committed_date_$uid", today)
+                    }
+                    // Also patch live snapshot directly so next tick evaluates 56s/1m immediately
+                    val rawSnap = p.getString("flutter.native_enforcement_snapshot_v1", null)
+                    if (!rawSnap.isNullOrBlank()) {
+                        try {
+                            val obj = JSONObject(rawSnap)
+                            obj.put("date", today)
+                            obj.put("updatedAtMs", nowMs)
+                            val b = obj.optJSONObject("budgetsMinutes") ?: JSONObject()
+                            b.put("social", 1)
+                            obj.put("budgetsMinutes", b)
+                            val sp = obj.optJSONObject("syncedSpentMinutes") ?: JSONObject()
+                            sp.put("social", 0)
+                            obj.put("syncedSpentMinutes", sp)
+                            val spm = obj.optJSONObject("syncedPackageMinutes") ?: JSONObject()
+                            spm.put("com.instagram.android", 0)
+                            obj.put("syncedPackageMinutes", spm)
+                            editor.putString("flutter.native_enforcement_snapshot_v1", obj.toString())
+                        } catch (_: Exception) {}
+                    }
+                    editor.apply()
+                    AttentionAccessibilityService.instance?.getEngineForDiagnostics()?.spendAccumulator?.let {
+                        it.forceExactCategorySecondsForDebug(today, "social", 56L)
+                        it.forceExactPackageSecondsForDebug(today, "com.instagram.android", 56L)
+                    }
+                    AttentionMonitorService.resetCategoryForDebug(this, "social", 56L)
+                    AttentionAccessibilityService.requestReevaluate()
+                    result.success(true)
+                }
+                "exportDiagnosticJson" -> {
+                    permissionExecutor.execute {
+                        val payload = DebugStateDumpReceiver.buildDiagnosticJson(this, redactPackages = true).toString(2)
+                        runOnUiThread { result.success(payload) }
+                    }
                 }
                 "getPaymentModeStatus" -> {
                     result.success(paymentStatusMap(PaymentModeManager.getStatus(this)))
@@ -539,6 +629,13 @@ class MainActivity : FlutterActivity() {
                         ActiveWindowRegistry.setActiveContentCategory(pkg, cat)
                         AttentionAccessibilityService.requestReevaluate()
                     }
+                    result.success(true)
+                }
+                "refreshOverlaySettings" -> {
+                    if (!NativeSnapshotStore.isPauseAudioOnOverlayEnabled(this)) {
+                        OverlayAudioFocusCoordinator.release()
+                    }
+                    AttentionAccessibilityService.requestReevaluate()
                     result.success(true)
                 }
                 "getPauseState" -> {
@@ -1187,8 +1284,108 @@ class MainActivity : FlutterActivity() {
             "discoveredUpiHandlersCount" to upiHandlerCount,
             "discoveredNfcPaymentCount" to nfcPaymentServiceCount,
             "discoveredAccessibilityServicesCount" to signals.accessibilityServicePackages.size,
-            "detectedOemSidebarsPresent" to knownSidebarsPresent,
+            "detectedOemSidebarsPresent" to knownSidebarsPresent.isNotEmpty(),
+            "detectedOemSidebarCount" to knownSidebarsPresent.size,
+            "detectedOemSidebars" to knownSidebarsPresent,
             "redacted" to true,
+        )
+    }
+
+    private fun buildOverlayDoctorReport(): Map<String, Any?> {
+        val nowMs = System.currentTimeMillis()
+        val today = NativeSnapshotStore.todayDateKey(nowMs)
+        val p = NativeSnapshotStore.prefs(this)
+        val rawSnapshot = p.getString("flutter.native_enforcement_snapshot_v1", null)
+        val meta = NativeSnapshotStore.loadEffectiveSnapshotWithMeta(this, nowMs)
+        val snap = meta.snapshot
+        val payStatus = PaymentModeManager.getStatus(this, nowMs)
+        val (pausesUsed, pauseUntilMs) = BlockOverlayManager.getPauseState(this)
+        val heartbeatMs = NativeSnapshotStore.getLastHeartbeatMs(this)
+        val heartbeatAgeMs = if (heartbeatMs > 0L) (nowMs - heartbeatMs).coerceAtLeast(0L) else -1L
+        val (missedReason, missedTs) = NativeSnapshotStore.getMissedEnforcement(this, nowMs)
+
+        val engine = AttentionAccessibilityService.instance?.getEngineForDiagnostics()
+            ?: OverdrawnDecisionEngine(packageName).also {
+                NativeSnapshotStore.restorePersistedLiveSeconds(this, it.spendAccumulator, nowMs)
+                it.spendAccumulator.reconcileSyncedMinutes(today, snap.syncedSpentMinutes)
+                NativeSnapshotStore.reconcileWithUsageStatsIfAllowed(this, snap, it.spendAccumulator, nowMs)
+            }
+        val acc = engine.spendAccumulator
+
+        val names = mapOf(
+            "social" to "Social",
+            "entertainment" to "Entertainment",
+            "utility" to "Utility",
+            "deep_work" to "Deep Work",
+            "learning" to "Learning",
+        )
+        val categoryRows = listOf("social", "entertainment", "utility", "deep_work", "learning").map { cat ->
+            val spentSec = acc.effectiveSecondsFor(today, cat)
+            val spentMin = acc.effectiveMinutesFor(today, cat)
+            val budgetMin = snap.budgetsMinutes[cat]
+            val pct = when {
+                budgetMin == null -> 0
+                budgetMin > 0 -> ((spentMin * 100) / budgetMin).coerceAtLeast(0)
+                spentSec > 0L -> 100
+                else -> 0
+            }
+            val enforced = engine.isCategoryEnforced(cat, budgetMin)
+            mapOf(
+                "categoryId" to cat,
+                "categoryName" to (names[cat] ?: cat),
+                "spentMinutes" to spentMin,
+                "spentSeconds" to spentSec,
+                "budgetMinutes" to budgetMin,
+                "percentUsed" to pct,
+                "enforced" to enforced,
+                "overdrawn" to engine.isCategoryOverdrawn(cat, spentMin, budgetMin),
+            )
+        }
+
+        val lastEntry = DecisionTraceRecorder.getLastDecision(this)
+        val recentMaps = DecisionTraceRecorder.getRecentMaps(this, 50)
+
+        return mapOf(
+            "generatedAtMs" to nowMs,
+            "todayDate" to today,
+            "isDebuggable" to DebugStateDumpReceiver.isDebuggableBuild(this),
+            "lastHeartbeatMs" to heartbeatMs,
+            "heartbeatAgeMs" to heartbeatAgeMs,
+            "monitorRunning" to AttentionMonitorService.isRunning,
+            "accessibilityActive" to (AttentionAccessibilityService.instance != null),
+            "accessibilityEnabled" to AttentionAccessibilityService.isServiceEnabled(this),
+            "overlayGranted" to Settings.canDrawOverlays(this),
+            "usageGranted" to hasUsageStatsPermission(),
+            "batteryExempt" to isBatteryOptimizationIgnored(),
+            "protectionMode" to payStatus.protectionMode,
+            "isPaymentModeActive" to payStatus.isPaymentModeActive,
+            "paymentUntilMs" to payStatus.untilMs,
+            "pauseActive" to (nowMs < pauseUntilMs),
+            "pauseUntilMs" to pauseUntilMs,
+            "pausesUsedToday" to pausesUsed,
+            "protectionEnabled" to snap.protectionEnabled,
+            "contentDetectionEnabled" to snap.contentDetectionEnabled,
+            "liveTrackingEnabled" to snap.liveTrackingEnabled,
+            "snapshotPresent" to !rawSnapshot.isNullOrBlank(),
+            "snapshotDate" to meta.rawSnapshotDate,
+            "snapshotAgeMs" to meta.snapshotAgeMs,
+            "snapshotStale" to meta.isStale,
+            "snapshotResyncNeeded" to NativeSnapshotStore.isResyncRequested(this),
+            "budgetSource" to snap.effectiveBudgetSource,
+            "anyOverlayShowing" to SingleOverlayCoordinator.isAnyOverlayShowing(),
+            "overlayOwner" to SingleOverlayCoordinator.currentOwner().name,
+            "lastSafetyGateReason" to AttentionAccessibilityService.lastSafetyGateReason,
+            "missedEnforcementReason" to missedReason,
+            "missedEnforcementTs" to missedTs,
+            "currentForegroundPackage" to (ActiveWindowRegistry.latestActivePackage ?: lastEntry?.foregroundPackage),
+            "currentForegroundSource" to (lastEntry?.foregroundSource ?: "none"),
+            "currentResolvedCategory" to lastEntry?.resolvedCategory,
+            "currentCategorySource" to (lastEntry?.categorySource ?: "none"),
+            "currentGateResult" to (lastEntry?.outcome ?: "NONE"),
+            "currentGateReasonCode" to (lastEntry?.reasonCode ?: "NONE"),
+            "currentGateDetail" to (lastEntry?.detail ?: ""),
+            "categoryProgress" to categoryRows,
+            "recentDecisions" to recentMaps,
         )
     }
 
@@ -1239,22 +1436,54 @@ class MainActivity : FlutterActivity() {
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return emptyList()
 
+        // Use interval extraction for short/single-day ranges so overlapping INTERVAL_DAILY
+        // buckets across midnight never double-count foreground minutes (e.g. 212m -> 424m).
+        if (endTime - startTime <= 36 * 3_600_000L) {
+            val intervals = UsageOverlapHelper.extractAppIntervals(usm, startTime, endTime)
+            val byPkg = UsageOverlapHelper.aggregatePackageStats(intervals)
+            if (byPkg.isNotEmpty()) {
+                return byPkg.entries.mapNotNull { (pkg, pair) ->
+                    val mins = (pair.first / 60L).toInt()
+                    if (mins <= 0) {
+                        null
+                    } else {
+                        val (label, osCat) = resolveAppMeta(pkg)
+                        mapOf(
+                            "packageName" to pkg,
+                            "appLabel" to label,
+                            "osCategory" to osCat,
+                            "durationMinutes" to mins,
+                            "lastTimeUsed" to pair.second,
+                        )
+                    }
+                }
+            }
+        }
+
         val stats = usm.queryUsageStats(
             UsageStatsManager.INTERVAL_DAILY, startTime, endTime
         ) ?: return emptyList()
 
-        return stats
-            .filter { it.totalTimeInForeground > 60000 }
-            .map { stat ->
-                val (label, osCat) = resolveAppMeta(stat.packageName)
-                mapOf(
-                    "packageName" to stat.packageName,
-                    "appLabel" to label,
-                    "osCategory" to osCat,
-                    "durationMinutes" to (stat.totalTimeInForeground / 60000).toInt(),
-                    "lastTimeUsed" to stat.lastTimeUsed,
-                )
+        // Deduplicate by package taking the single bucket with latest lastTimeUsed / max time
+        val deduped = HashMap<String, android.app.usage.UsageStats>()
+        for (stat in stats) {
+            if (stat.totalTimeInForeground <= 60_000L) continue
+            val prev = deduped[stat.packageName]
+            if (prev == null || stat.totalTimeInForeground > prev.totalTimeInForeground) {
+                deduped[stat.packageName] = stat
             }
+        }
+
+        return deduped.values.map { stat ->
+            val (label, osCat) = resolveAppMeta(stat.packageName)
+            mapOf(
+                "packageName" to stat.packageName,
+                "appLabel" to label,
+                "osCategory" to osCat,
+                "durationMinutes" to (stat.totalTimeInForeground / 60000).toInt(),
+                "lastTimeUsed" to stat.lastTimeUsed,
+            )
+        }
     }
 
     private fun getAppIntervals(startTime: Long, endTime: Long): List<Map<String, Any>> {

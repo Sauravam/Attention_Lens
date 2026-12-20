@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -83,19 +84,37 @@ class _AttentionLensAppState extends ConsumerState<AttentionLensApp>
     with WidgetsBindingObserver {
   bool _isAppForeground = true;
   final DebouncedAction _resumeRefreshDebouncer = DebouncedAction();
+  Timer? _midnightSyncTimer;
+  String _lastSyncedDateKey = '';
 
   @override
   void initState() {
     super.initState();
+    _lastSyncedDateKey = BudgetRulesService.dateKey(DateTime.now());
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _initRuntimeServices());
+    _scheduleMidnightSyncTimer();
   }
 
   @override
   void dispose() {
     _resumeRefreshDebouncer.cancel();
+    _midnightSyncTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _scheduleMidnightSyncTimer() {
+    _midnightSyncTimer?.cancel();
+    final now = DateTime.now();
+    final nextMidnight = DateTime(now.year, now.month, now.day)
+        .add(const Duration(days: 1, seconds: 2));
+    final delay = nextMidnight.difference(now);
+    _midnightSyncTimer = Timer(delay, () {
+      if (!mounted) return;
+      _selfHealAndRefresh(forceSync: true);
+      _scheduleMidnightSyncTimer();
+    });
   }
 
   @override
@@ -109,7 +128,9 @@ class _AttentionLensAppState extends ConsumerState<AttentionLensApp>
         ref.read(permissionProtectionProvider.notifier).recheck(
               forceRefresh: true,
             );
-        _selfHealAndRefresh();
+        final todayKey = BudgetRulesService.dateKey(DateTime.now());
+        final dateRolledOver = todayKey != _lastSyncedDateKey;
+        _selfHealAndRefresh(forceSync: true, dateRolledOver: dateRolledOver);
       });
     }
   }
@@ -148,7 +169,10 @@ class _AttentionLensAppState extends ConsumerState<AttentionLensApp>
     } catch (_) {}
   }
 
-  Future<void> _selfHealAndRefresh({bool forceSync = false}) async {
+  Future<void> _selfHealAndRefresh({
+    bool forceSync = false,
+    bool dateRolledOver = false,
+  }) async {
     try {
       final alarms = ref.read(alarmSchedulerServiceProvider);
       final prefs = ref.read(sharedPreferencesProvider);
@@ -162,6 +186,12 @@ class _AttentionLensAppState extends ConsumerState<AttentionLensApp>
           notifPrefs.foregroundMonitorEnabled;
 
       await ref.read(budgetActionsProvider).refreshForDate();
+      final nativeHealth = await bridge.getNativeHealth();
+      final today = BudgetRulesService.dateKey(DateTime.now());
+      final needsSync = forceSync ||
+          dateRolledOver ||
+          today != _lastSyncedDateKey ||
+          nativeHealth.snapshotResyncNeeded;
       await EnforcementSnapshotService.selfHealIfStale(
         prefs: prefs,
         db: db,
@@ -169,12 +199,13 @@ class _AttentionLensAppState extends ConsumerState<AttentionLensApp>
         alarms: alarms,
         monitorShouldRun: shouldMonitor,
       );
-      if (forceSync) {
+      if (needsSync) {
         await EnforcementSnapshotService.buildAndSyncSnapshot(
           prefs: prefs,
           db: db,
           bridge: bridge,
         );
+        _lastSyncedDateKey = today;
         if (shouldMonitor) {
           await alarms.startMonitorService();
         }
