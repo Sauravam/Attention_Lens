@@ -126,7 +126,7 @@ See [DOCUMENTATION.md — Section 9](DOCUMENTATION.md#9-operating-modes--banking
 
 ## Install
 
-1. Download the latest APK from the **GitHub Releases** page: `[RELEASE_LINK_PLACEHOLDER]` *(choose `arm64-v8a` for most modern phones, or the universal APK)*.
+1. Download the latest APK from the [**GitHub Releases**](https://github.com/Sauravam/Attention_Lens/releases/latest) page.
 2. Enable **Install unknown apps** for your browser or file manager when prompted.
 3. **Android 13+ sideloaded Accessibility unlock:** Before turning on Accessibility Guard, open **Settings → Apps → Attention Lens → ⋮ (top-right) → Allow restricted settings**, then return to **Permissions & Protection** and enable it. *(Or skip Accessibility and choose Basic Mode.)*
 
